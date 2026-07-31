@@ -10,6 +10,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+from pathlib import PurePosixPath
 import shutil
 import stat
 import tempfile
@@ -29,6 +30,7 @@ RESOURCES: dict[str, dict[str, Any]] = {
         "archive": CKPT_ROOT / "vlm_subgoal_predictor/memer/grounded_subgoal/checkpoint-1300.zip",
         "sha256": "8483177bbbbea73359af23dbc2d60cd521b18c69aaeff4c42726bfc8cc0a0cac",
         "archive_bytes": 1_081_882_981,
+        "archive_root": "checkpoint-1300",
         "root": "checkpoint-1300",
         "target": CKPT_ROOT / "vlm_subgoal_predictor/memer/grounded_subgoal/checkpoint-1300",
     },
@@ -39,6 +41,7 @@ RESOURCES: dict[str, dict[str, Any]] = {
         "archive": CKPT_ROOT / "vlm_subgoal_predictor/qwenvl/grounded_subgoal/checkpoint-1200.zip",
         "sha256": "0d6ed2574c88cc503e9f011a84b57530268e50c6d438ab1f6d6f7c511bba72dd",
         "archive_bytes": 1_081_762_320,
+        "archive_root": "checkpoint-1200",
         "root": "checkpoint-1200",
         "target": CKPT_ROOT / "vlm_subgoal_predictor/qwenvl/grounded_subgoal/checkpoint-1200",
     },
@@ -49,6 +52,10 @@ RESOURCES: dict[str, dict[str, Any]] = {
         "archive": CKPT_ROOT / "mme_vla_suite/symbolic-grounded-subgoal/79999.zip",
         "sha256": "4a9577f5afa8e5225cb2e69e3820d4c7e5c7deb18f2ef00c10b4401eab575f94",
         "archive_bytes": 11_551_449_841,
+        "archive_root": (
+            "home/daiyp/MME-VLA-Suite/runs/ckpts/mme_vla_suite/"
+            "symbolic-grounded-subgoal/79999"
+        ),
         "root": "79999",
         "target": CKPT_ROOT / "mme_vla_suite/symbolic-grounded-subgoal/79999",
     },
@@ -87,14 +94,19 @@ def file_record(path: Path, *, include_hash: bool = True) -> dict[str, Any]:
     return record
 
 
-def validate_member(info: zipfile.ZipInfo, expected_root: str) -> None:
-    parts = Path(info.filename).parts
+def member_relative_path(info: zipfile.ZipInfo, expected_root: str) -> Path:
+    """Validate one member and return its path below the exact archive root."""
+    archive_path = PurePosixPath(info.filename)
+    parts = archive_path.parts
+    root_parts = PurePosixPath(expected_root).parts
     if (
         not parts
-        or parts[0] != expected_root
-        or Path(info.filename).is_absolute()
+        or archive_path.is_absolute()
+        or parts[: len(root_parts)] != root_parts
         or ".." in parts
+        or "\\" in info.filename
         or info.filename.startswith(("/", "\\"))
+        or (len(parts) == len(root_parts) and not info.is_dir())
     ):
         raise ValueError(f"unsafe or unexpected ZIP member: {info.filename!r}")
     mode = info.external_attr >> 16
@@ -102,6 +114,7 @@ def validate_member(info: zipfile.ZipInfo, expected_root: str) -> None:
         raise ValueError(f"symbolic links are not accepted: {info.filename!r}")
     if mode and not (stat.S_ISREG(mode) or stat.S_ISDIR(mode)):
         raise ValueError(f"special file is not accepted: {info.filename!r}")
+    return Path(*parts[len(root_parts) :])
 
 
 def verified_archive(name: str) -> tuple[dict[str, Any], zipfile.ZipFile]:
@@ -117,7 +130,7 @@ def verified_archive(name: str) -> tuple[dict[str, Any], zipfile.ZipFile]:
         raise ValueError(f"{name} archive SHA-256 mismatch: {actual_hash} != {resource['sha256']}")
     archive_file = zipfile.ZipFile(archive)
     for info in archive_file.infolist():
-        validate_member(info, resource["root"])
+        member_relative_path(info, resource["archive_root"])
     return resource, archive_file
 
 
@@ -138,7 +151,7 @@ def extract_resource(name: str) -> Path:
     try:
         selected = None
         if resource["classification"] == "lora_adapter":
-            selected = {f"{resource['root']}/{filename}" for filename in ADAPTER_FILES}
+            selected = {f"{resource['archive_root']}/{filename}" for filename in ADAPTER_FILES}
             names = {info.filename for info in archive_file.infolist()}
             missing = sorted(selected - names)
             if missing:
@@ -147,7 +160,7 @@ def extract_resource(name: str) -> Path:
         for info in archive_file.infolist():
             if info.is_dir() or (selected is not None and info.filename not in selected):
                 continue
-            relative = Path(*Path(info.filename).parts[1:])
+            relative = member_relative_path(info, resource["archive_root"])
             destination = (staging / resource["root"] / relative).resolve()
             if not destination.is_relative_to(staging.resolve()):
                 raise ValueError(f"member escaped staging directory: {info.filename}")
