@@ -9,18 +9,28 @@ readonly POLICY_CKPT="${POLICY_CKPT:-${REPO}/runs/ckpts/mme_vla_suite/symbolic-g
 readonly QWEN_BASE="${QWEN_BASE:-${WORK_ROOT}/checkpoints/Qwen/Qwen3-VL-4B-Instruct}"
 readonly QWEN_ADAPTER="${QWEN_ADAPTER:-${REPO}/runs/ckpts/vlm_subgoal_predictor/qwenvl/grounded_subgoal/checkpoint-1200}"
 readonly MEMER_ADAPTER="${MEMER_ADAPTER:-${REPO}/runs/ckpts/vlm_subgoal_predictor/memer/grounded_subgoal/checkpoint-1300}"
-readonly OUTPUT_ROOT="${OUTPUT_ROOT:-${WORK_ROOT}/outputs/robomme_memer_repro/closed_loop}"
-readonly RUN_NAME="${RUN_NAME:-button-unmask-ep0-$(date -u +%Y%m%dT%H%M%SZ)}"
+readonly OUTPUT_ROOT="${OUTPUT_ROOT:-${WORK_ROOT}/outputs/robomme_memer_repro/closed_loop/button_unmask_ep0}"
+readonly RUN_NAME="${RUN_NAME:-run-$(date -u +%Y%m%dT%H%M%SZ)}"
 readonly RUN_DIR="${OUTPUT_ROOT}/${RUN_NAME}"
 readonly PORT="${PORT:-18131}"
 readonly SEED="${SEED:-7}"
 readonly PINNED_UPSTREAM="ecf086c3be7c2223167d9bb2f6ef1f0a6e24353b"
+readonly MANIFEST_TOOL="${REPO}/research/memer_repro/job_manifest.py"
 SERVER_PID=""
+JOB_STATUS="failed"
 die() { printf 'ERROR: %s\n' "$*" >&2; exit 1; }
 cleanup() {
     if [[ -n "$SERVER_PID" ]] && kill -0 "$SERVER_PID" 2>/dev/null; then
         kill "$SERVER_PID" 2>/dev/null || true
         wait "$SERVER_PID" 2>/dev/null || true
+    fi
+}
+finalize() {
+    local exit_code="$?"
+    set +e
+    cleanup
+    if [[ -f "${RUN_DIR}/run_manifest.json" ]]; then
+        "$SIM_PYTHON" "$MANIFEST_TOOL" finish --run-dir "$RUN_DIR" --status "$JOB_STATUS" --exit-code "$exit_code"
     fi
 }
 wait_for_server() {
@@ -79,18 +89,20 @@ export HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1 WANDB_MODE=disabled WANDB_DISABLE
 export XLA_PYTHON_CLIENT_PREALLOCATE=false MUJOCO_GL=egl
 mkdir -p "$RUN_DIR" "$HF_HOME" "$XDG_CACHE_HOME" "$JAX_COMPILATION_CACHE_DIR"
 exec > >(tee -a "${RUN_DIR}/stdout.log") 2>&1
-trap cleanup EXIT
+trap finalize EXIT
 nvidia-smi -L >"${RUN_DIR}/gpu_inventory.txt"
 git -C "$REPO" rev-parse HEAD >"${RUN_DIR}/source_commit.txt"
+"$SIM_PYTHON" "$MANIFEST_TOOL" start --run-dir "$RUN_DIR" --stage closed_loop_button_unmask_ep0 --source-commit "$(<"${RUN_DIR}/source_commit.txt")" --required-gpus 2 --entrypoint "$REPO/scripts/robomme_memer_closed_loop_2xh800.sh"
 "$SIM_PYTHON" "$REPO/research/memer_repro/resource_audit.py" audit     --output "${RUN_DIR}/resource_manifest.json" --require-all
 CUDA_VISIBLE_DEVICES=0 XLA_PYTHON_CLIENT_MEM_FRACTION=0.90 "$POLICY_PYTHON" "$REPO/scripts/serve_policy.py"     "--seed=${SEED}" "--port=${PORT}" policy:checkpoint     "--policy.dir=${POLICY_CKPT}" "--policy.config=mme_vla_suite"     >"${RUN_DIR}/policy_server.log" 2>&1 &
 SERVER_PID="$!"
 wait_for_server
 run_eval oracle --args.use-oracle
 run_eval qwenvl     --args.use-qwenvl     --args.qwenvl-groundSG-adapter-path="$QWEN_ADAPTER"     --args.qwen-base-model-path="$QWEN_BASE"     --args.qwen-attn-impl=sdpa
-run_eval memer     --args.use-memer     --args.memer-adapter-path="$MEMER_ADAPTER"     --args.qwen-base-model-path="$QWEN_BASE"     --args.qwen-attn-impl=sdpa     --args.memer-implementation=robomme_exact     --args.keep-memer-artifacts     --args.per-high-level-call-log="${RUN_DIR}/memer_high_level_calls.jsonl"
+run_eval memer     --args.use-memer     --args.memer-adapter-path="$MEMER_ADAPTER"     --args.qwen-base-model-path="$QWEN_BASE"     --args.qwen-attn-impl=sdpa     --args.memer-implementation=robomme_exact     --args.keep-memer-artifacts     --args.per-high-level-call-log="${RUN_DIR}/per_high_level_call.jsonl"
 cleanup
 SERVER_PID=""
 readonly EVAL_ROOT="${RUN_DIR}/evaluations/groundsg/ckpt79999/seed${SEED}"
-"$SIM_PYTHON" "$REPO/research/memer_repro/validate_closed_loop.py"     --run-dir "$RUN_DIR" --eval-root "$EVAL_ROOT"     --memer-high-level-log "${RUN_DIR}/memer_high_level_calls.jsonl"
+"$SIM_PYTHON" "$REPO/research/memer_repro/validate_closed_loop.py"     --run-dir "$RUN_DIR" --eval-root "$EVAL_ROOT"     --memer-high-level-log "${RUN_DIR}/per_high_level_call.jsonl"
+JOB_STATUS="success"
 printf 'CLOSED_LOOP_PASS=yes\nRUN_DIR=%s\n' "$RUN_DIR"
