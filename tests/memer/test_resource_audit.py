@@ -4,12 +4,12 @@ import zipfile
 
 import pytest
 
+from research.memer_repro.resource_audit import all_ready
+from research.memer_repro.resource_audit import lora_module_from_key
+from research.memer_repro.resource_audit import lora_shapes_compatible
 from research.memer_repro.resource_audit import member_relative_path
 
-GROUND_ROOT = (
-    "home/daiyp/MME-VLA-Suite/runs/ckpts/mme_vla_suite/"
-    "symbolic-grounded-subgoal/79999"
-)
+GROUND_ROOT = "home/daiyp/MME-VLA-Suite/runs/ckpts/mme_vla_suite/symbolic-grounded-subgoal/79999"
 
 
 def zip_info(name: str, mode: int = stat.S_IFREG | 0o640) -> zipfile.ZipInfo:
@@ -49,3 +49,56 @@ def test_symbolic_link_is_rejected() -> None:
 
     with pytest.raises(ValueError, match="symbolic links are not accepted"):
         member_relative_path(info, GROUND_ROOT)
+
+
+def test_lora_tensor_key_maps_to_exact_base_module() -> None:
+    module, side = lora_module_from_key("base_model.model.model.language_model.layers.0.mlp.down_proj.lora_A.weight")
+
+    assert module == "model.language_model.layers.0.mlp.down_proj"
+    assert side == "A"
+
+
+@pytest.mark.parametrize(
+    ("base_shape", "a_shape", "b_shape", "expected"),
+    [
+        ((4096, 4096), (16, 4096), (4096, 16), True),
+        ((4096, 2048), (16, 4096), (4096, 16), False),
+        ((4096, 4096), (8, 4096), (4096, 16), False),
+        ((4096,), (16, 4096), (4096, 16), False),
+    ],
+)
+def test_lora_shape_compatibility(
+    base_shape: tuple[int, ...],
+    a_shape: tuple[int, ...],
+    b_shape: tuple[int, ...],
+    *,
+    expected: bool,
+) -> None:
+    assert lora_shapes_compatible(base_shape, a_shape, b_shape) is expected
+
+
+def test_all_ready_requires_lora_base_compatibility() -> None:
+    manifest = {
+        "qwen_base": {
+            "exists": True,
+            "shards": [{}, {}],
+            "required_metadata": {"config.json": True},
+        },
+        "resources": {
+            "adapter": {
+                "classification": "lora_adapter",
+                "archive": {"verified": True},
+                "extracted_exists": True,
+                "base_compatibility": {"compatible": False},
+            },
+            "policy": {
+                "classification": "full_policy_checkpoint",
+                "archive": {"verified": True},
+                "extracted_exists": True,
+            },
+        },
+    }
+
+    assert all_ready(manifest) is False
+    manifest["resources"]["adapter"]["base_compatibility"]["compatible"] = True
+    assert all_ready(manifest) is True

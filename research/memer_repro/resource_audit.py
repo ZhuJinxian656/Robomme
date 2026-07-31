@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import argparse
+from contextlib import ExitStack
 from datetime import UTC
 from datetime import datetime
 import hashlib
@@ -52,10 +53,7 @@ RESOURCES: dict[str, dict[str, Any]] = {
         "archive": CKPT_ROOT / "mme_vla_suite/symbolic-grounded-subgoal/79999.zip",
         "sha256": "4a9577f5afa8e5225cb2e69e3820d4c7e5c7deb18f2ef00c10b4401eab575f94",
         "archive_bytes": 11_551_449_841,
-        "archive_root": (
-            "home/daiyp/MME-VLA-Suite/runs/ckpts/mme_vla_suite/"
-            "symbolic-grounded-subgoal/79999"
-        ),
+        "archive_root": ("home/daiyp/MME-VLA-Suite/runs/ckpts/mme_vla_suite/symbolic-grounded-subgoal/79999"),
         "root": "79999",
         "target": CKPT_ROOT / "mme_vla_suite/symbolic-grounded-subgoal/79999",
     },
@@ -92,6 +90,88 @@ def file_record(path: Path, *, include_hash: bool = True) -> dict[str, Any]:
         if include_hash:
             record["sha256"] = sha256_file(path)
     return record
+
+
+def lora_module_from_key(key: str) -> tuple[str, str]:
+    """Map a PEFT LoRA tensor key to its Qwen base module and A/B side."""
+    prefix = "base_model.model."
+    if not key.startswith(prefix):
+        raise ValueError(f"unexpected LoRA tensor prefix: {key}")
+    short_key = key[len(prefix) :]
+    for suffix, side in ((".lora_A.weight", "A"), (".lora_B.weight", "B")):
+        if short_key.endswith(suffix):
+            return short_key.removesuffix(suffix), side
+    raise ValueError(f"unexpected LoRA tensor suffix: {key}")
+
+
+def lora_shapes_compatible(
+    base_shape: tuple[int, ...],
+    a_shape: tuple[int, ...],
+    b_shape: tuple[int, ...],
+) -> bool:
+    """Return whether B @ A has the exact shape of one base linear weight."""
+    return bool(
+        len(base_shape) == len(a_shape) == len(b_shape) == 2
+        and a_shape[1] == base_shape[1]
+        and b_shape[0] == base_shape[0]
+        and a_shape[0] == b_shape[1]
+    )
+
+
+def adapter_base_compatibility(adapter_path: Path) -> dict[str, Any]:
+    """Validate every adapter module name and shape against the pinned base."""
+    from safetensors import safe_open
+
+    index = json.loads((QWEN_BASE / "model.safetensors.index.json").read_text())["weight_map"]
+    modules: dict[str, dict[str, tuple[int, ...]]] = {}
+    errors: list[str] = []
+
+    with ExitStack() as stack:
+        adapter = stack.enter_context(safe_open(adapter_path, framework="pt", device="cpu"))
+        shard_readers = {
+            name: stack.enter_context(safe_open(QWEN_BASE / name, framework="pt", device="cpu"))
+            for name in sorted(set(index.values()))
+        }
+        adapter_keys = list(adapter.keys())
+        for key in adapter_keys:
+            try:
+                module, side = lora_module_from_key(key)
+            except ValueError as exc:
+                errors.append(str(exc))
+                continue
+            if side in modules.setdefault(module, {}):
+                errors.append(f"duplicate LoRA {side} tensor for {module}")
+                continue
+            modules[module][side] = tuple(adapter.get_slice(key).get_shape())
+
+        matched = 0
+        ranks: set[int] = set()
+        for module, sides in modules.items():
+            base_key = f"{module}.weight"
+            if base_key not in index:
+                errors.append(f"missing base weight: {base_key}")
+                continue
+            if set(sides) != {"A", "B"}:
+                errors.append(f"incomplete LoRA pair for {module}: {sorted(sides)}")
+                continue
+            base_shape = tuple(shard_readers[index[base_key]].get_slice(base_key).get_shape())
+            a_shape = sides["A"]
+            b_shape = sides["B"]
+            ranks.add(a_shape[0])
+            if not lora_shapes_compatible(base_shape, a_shape, b_shape):
+                errors.append(f"shape mismatch for {module}: base={base_shape}, A={a_shape}, B={b_shape}")
+                continue
+            matched += 1
+
+    return {
+        "base_index_tensors": len(index),
+        "adapter_tensors": len(adapter_keys),
+        "lora_modules": len(modules),
+        "matched_base_modules": matched,
+        "rank_values": sorted(ranks),
+        "errors": errors,
+        "compatible": not errors and matched == len(modules),
+    }
 
 
 def member_relative_path(info: zipfile.ZipInfo, expected_root: str) -> Path:
@@ -231,6 +311,15 @@ def audit(output: Path) -> dict[str, Any]:
             audited_resources[name]["adapter_files"] = {
                 filename: file_record(target / filename) for filename in ADAPTER_FILES if (target / filename).is_file()
             }
+            try:
+                audited_resources[name]["base_compatibility"] = adapter_base_compatibility(
+                    target / "adapter_model.safetensors"
+                )
+            except Exception as exc:
+                audited_resources[name]["base_compatibility"] = {
+                    "compatible": False,
+                    "error": f"{type(exc).__name__}: {exc}",
+                }
 
     manifest = {
         "schema_version": 1,
@@ -254,7 +343,12 @@ def all_ready(manifest: dict[str, Any]) -> bool:
         and len(qwen["shards"]) == 2
         and all(qwen["required_metadata"].values())
         and all(
-            resource["archive"]["verified"] and resource["extracted_exists"]
+            resource["archive"]["verified"]
+            and resource["extracted_exists"]
+            and (
+                resource["classification"] != "lora_adapter"
+                or resource.get("base_compatibility", {}).get("compatible") is True
+            )
             for resource in manifest["resources"].values()
         )
     )
