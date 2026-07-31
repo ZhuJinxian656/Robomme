@@ -72,6 +72,7 @@ run_eval() {
 readonly HISTORY_SIDECAR="$(dirname "$POLICY_CKPT")/history_config.txt"
 [[ -f "$HISTORY_SIDECAR" ]] || die "missing GroundSG history sidecar: $HISTORY_SIDECAR"
 [[ "$(<"$HISTORY_SIDECAR")" == "symbolic-grounded-subgoal.yaml" ]] || die "wrong GroundSG history sidecar content"
+[[ -f "$REPO/src/mme_vla_suite/models/config/robomme/$(<"$HISTORY_SIDECAR")" ]] || die "missing GroundSG history YAML"
 [[ -d "$QWEN_BASE" ]] || die "missing Qwen base: $QWEN_BASE"
 [[ -f "$QWEN_ADAPTER/adapter_model.safetensors" ]] || die "missing QwenVL adapter"
 [[ -f "$MEMER_ADAPTER/adapter_model.safetensors" ]] || die "missing MemER adapter"
@@ -90,6 +91,7 @@ export XDG_CACHE_HOME="${WORK_ROOT}/cache/xdg"
 export JAX_COMPILATION_CACHE_DIR="${WORK_ROOT}/cache/jax"
 export HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1 WANDB_MODE=disabled WANDB_DISABLED=true TOKENIZERS_PARALLELISM=false PYTHONNOUSERSITE=1
 export XLA_PYTHON_CLIENT_PREALLOCATE=false MUJOCO_GL=egl
+cd "$REPO"
 mkdir -p "$RUN_DIR" "$HF_HOME" "$XDG_CACHE_HOME" "$JAX_COMPILATION_CACHE_DIR"
 exec > >(tee -a "${RUN_DIR}/stdout.log") 2>&1
 trap finalize EXIT
