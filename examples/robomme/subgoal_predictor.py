@@ -6,7 +6,11 @@ import shutil
 from env_runner import EnvRunner
 from utils import EpisodeState, SUBGOAL_TYPES, TASK_WITH_VIDEO_DEMO
 
-from subgoal_prediction.gemini.api import GeminiModel
+try:
+    from subgoal_prediction.gemini.api import GeminiModel
+except ImportError:
+    GeminiModel = None
+
 from subgoal_prediction.gemini.prompts import (
     DEMO_TEXT_QUERY,
     IMAGE_TEXT_QUERY,
@@ -84,6 +88,12 @@ class NullSubgoalPredictor(SubgoalPredictorBase):
     
 
 class GeminiSubgoalPredictor(SubgoalPredictorBase):
+    def setup_api(self) -> None:
+        if GeminiModel is None:
+            raise RuntimeError(
+                "google-generativeai is required only when --args.use-gemini is set"
+            )
+
     def start_episode(self, epstate: EpisodeState, env_runner: EnvRunner) -> None:
         super().start_episode(epstate, env_runner)
         self.api = GeminiModel(
@@ -156,8 +166,14 @@ class QwenVLSubgoalPredictor(SubgoalPredictorBase):
     
     def setup_api(self) -> None:
         self.api = Qwen3VLModel(
-            adapter_path=self.args.qwenvl_simpleSG_adapter_path if self.args.subgoal_type == "simple_subgoal" else self.args.qwenvl_groundSG_adapter_path,
+            adapter_path=(
+                self.args.qwenvl_simpleSG_adapter_path
+                if self.args.subgoal_type == "simple_subgoal"
+                else self.args.qwenvl_groundSG_adapter_path
+            ),
             subgoal_type=self.args.subgoal_type,
+            base_model_path=self.args.qwen_base_model_path,
+            attn_impl=self.args.qwen_attn_impl,
         )
         print(f"[robomme] QwenVL {self.args.subgoal_type} agent setup finished")
         
@@ -200,7 +216,14 @@ class QwenVLSubgoalPredictor(SubgoalPredictorBase):
 
 class MemERSubgoalPredictor(SubgoalPredictorBase):
     def setup_api(self) -> None:
-        self.api = Qwen3VLModelMemER(adapter_path=self.args.memer_adapter_path)
+        self.api = Qwen3VLModelMemER(
+            adapter_path=self.args.memer_adapter_path,
+            base_model_path=self.args.qwen_base_model_path,
+            implementation=self.args.memer_implementation,
+            fail_on_parse_error=self.args.fail_on_memer_parse_error,
+            high_level_log_path=self.args.per_high_level_call_log or None,
+            attn_impl=self.args.qwen_attn_impl,
+        )
         print("[robomme] MemER agent setup finished")
     
     def start_episode(self, epstate: EpisodeState, env_runner: EnvRunner) -> None:
@@ -221,8 +244,8 @@ class MemERSubgoalPredictor(SubgoalPredictorBase):
         return response, False
 
     def end_episode(self, epstate: EpisodeState, success_flag: str) -> None:
-        if self.episode_dir:
-            shutil.rmtree(self.episode_dir) # save some space, you can comment this function out to keep all video frames
+        if self.episode_dir and not self.args.keep_memer_artifacts:
+            shutil.rmtree(self.episode_dir)
 
 
 class OracleSubgoalPredictor(SubgoalPredictorBase):

@@ -11,13 +11,22 @@ os.environ['VIDEO_MAX_TOKEN_NUM'] = '64'
 os.environ['FPS_MAX_FRAMES'] = '10'
 
 import json
-from swift.llm import PtEngine, InferRequest, RequestConfig
+try:
+    from swift.llm import InferRequest, PtEngine, RequestConfig
+except ImportError:  # CPU-only audits and CLI help do not need the VLM runtime.
+    InferRequest = None
+    PtEngine = None
+    RequestConfig = None
 
 class Qwen3VLModel:
     
-    def __init__(self, 
+    def __init__(
+        self,
         adapter_path: str,
-        subgoal_type: str = "simple_subgoal", 
+        subgoal_type: str = "simple_subgoal",
+        *,
+        base_model_path: str = "Qwen/Qwen3-VL-4B-Instruct",
+        attn_impl: str = "flash_attention_2",
     ):
         self.model_name = "qwenvl"
         self.subgoal_type = subgoal_type
@@ -33,11 +42,16 @@ class Qwen3VLModel:
         else:
             raise ValueError(f"Invalid subgoal type: {subgoal_type}")
         
+        if PtEngine is None:
+            raise RuntimeError(
+                "ms-swift is required to load the QwenVL adapter; install the "
+                "official examples/robomme/requirements.txt runtime"
+            )
         print(f"Loading Qwen3-VL-4B-Instruct model Adapter from {adapter_path}")
         self.engine = PtEngine(
-            model_id_or_path='Qwen/Qwen3-VL-4B-Instruct',
+            model_id_or_path=base_model_path,
             adapters=[adapter_path],
-            attn_impl='flash_attention_2' #'sdpa'
+            attn_impl=attn_impl,
         )
         
     def _parse_box_patterns(self, subgoal: str, replacement: str = "scaled_coords", return_bbox: bool = False):
@@ -120,22 +134,6 @@ class Qwen3VLModel:
      
     def _wrap_history_subgoals(self, subgoals) -> str:
         return "; ".join([f"{i+1}. {subgoal}" for i, subgoal in enumerate(subgoals)])
-    
-    def _parse_grounded_subgoal(self, subgoal) -> tuple:
-        bbox = []
-        # seatch the pattern "at <y, x>"
-        matches = re.findall(r'<\|box_start\|>\((\d+),(\d+)\)<\|box_end\|>', subgoal)
-        if matches:
-            bbox = [[int(float(match[0])/1000*self.image_size[1]), int(float(match[1])/1000*self.image_size[0])] for match in matches]
-        else:
-            bbox = []        
-        response = re.sub(
-            r'<\|box_start\|>\((\d+),(\d+)\)<\|box_end\|>',
-            '<bbox>',
-            subgoal
-        )
-        
-        return response, bbox
     
     def update_history_subgoals(self, subgoal: str):
         if self.subgoal_type == "simple_subgoal":

@@ -19,6 +19,7 @@ from utils import (
 )
 from utils import RolloutRecorder
 from env_runner import EnvRunner
+from evaluation_controls import resolve_episode_ids
 from subgoal_predictor import build_subgoal_predictor, SubgoalPredictorBase
 
 # qwen3-vl environment variables
@@ -47,6 +48,8 @@ class Args:
     re_eval_tasks: str = "" # tasks split by comma
     only_tasks: str = "" # tasks split by comma
     exclude_tasks: str = "" # tasks split by comma
+    max_episodes_per_task: Optional[int] = None
+    episode_ids: str = ""  # explicit comma-separated episode IDs
 
     # VLM subgoal predictor
     use_oracle: bool = False
@@ -58,6 +61,12 @@ class Args:
     qwenvl_simpleSG_adapter_path: str = "runs/ckpts/vlm_subgoal_predictor/qwenvl/simple_subgoal/checkpoint-1400"
     qwenvl_groundSG_adapter_path: str = "runs/ckpts/vlm_subgoal_predictor/qwenvl/grounded_subgoal/checkpoint-1200"
     memer_adapter_path: str = "runs/ckpts/vlm_subgoal_predictor/memer/grounded_subgoal/checkpoint-1300"
+    qwen_base_model_path: str = "Qwen/Qwen3-VL-4B-Instruct"
+    qwen_attn_impl: str = "flash_attention_2"
+    memer_implementation: str = "robomme_exact"
+    keep_memer_artifacts: bool = False
+    fail_on_memer_parse_error: bool = False
+    per_high_level_call_log: str = ""
     subgoal_keep_period: int = 1 # ever subgoal should be kept for this many steps
     # this can accelerate the evaluation process for symbolic memory
     # In our experiments, we just set this to 1
@@ -311,7 +320,7 @@ def evaluate(args: Args):
 
             success_flag = "unknown"
 
-            for episode_id in range(num_episodes):
+            for episode_id in resolve_episode_ids(num_episodes, args):
                 if str(episode_id) in log_dict[task_name]:
                     print(f"[robomme] episode {episode_id} already evaluated, skipping...")
                     continue

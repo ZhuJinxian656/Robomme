@@ -51,6 +51,21 @@ def pack_buffer(image_buffer, state_buffer, exec_start_idx=0):
     
 def check_args(args):
     assert args.subgoal_type in ["simple_subgoal", "grounded_subgoal", None] and args.obs_horizon == 16
+    selected_predictors = sum(
+        bool(value)
+        for value in (
+            args.use_oracle,
+            args.use_qwenvl,
+            args.use_memer,
+            args.use_gemini,
+        )
+    )
+    if selected_predictors > 1:
+        raise ValueError("select at most one subgoal predictor")
+    if args.memer_implementation not in ("robomme_exact", "author_release"):
+        raise ValueError(
+            "memer_implementation must be robomme_exact or author_release"
+        )
     if args.use_memer:
         args.subgoal_type = "grounded_subgoal"
 
