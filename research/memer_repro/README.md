@@ -33,6 +33,37 @@ transition.
 symbolic links, and special files, and extracts only inference files from LoRA
 archives. GroundSG is a full policy checkpoint and is extracted in full.
 
+## Verified results
+
+The minimal two-H800 closed-loop job completed successfully on 2026-07-31.
+It ran the released evaluation pipeline in this order:
+
+| Policy | Actions | Episode result |
+| --- | ---: | --- |
+| Oracle | 238 | success |
+| ordinary QwenVL grounded | 257 | timeout, not successful |
+| MemER | 249 | success |
+
+The MemER episode made 16 high-level VLM calls in `robomme_exact` mode with
+zero parse errors and zero fallbacks. It recorded 9 memory transitions and 8
+subgoal transitions, with final memory indices
+`[0, 38, 56, 96, 120, 146, 168, 184, 216]`.
+
+All three H.264 videos were decoded and frame-count checked (239 Oracle, 257
+QwenVL, and 250 MemER frames). The local run directory is
+`/workspace/zhujinxian/outputs/robomme_memer_repro/closed_loop/button_unmask_ep0/button-unmask-ep0-20260731T085615Z`;
+its `successful_run_validation.json` records the video hashes and validation
+evidence. These artifacts are intentionally not committed to Git.
+
+The same source revision also passes all 56 CPU MemER tests. An offline GPU
+smoke test loaded the pinned Qwen3-VL-4B base model plus the official adapter
+and returned a valid grounded subgoal. Native H800 Vulkan rendering was not
+available on this cluster node, so the completed simulator job automatically
+used the verified CPU SwiftShader fallback.
+
+This proves the minimal end-to-end integration only. It does not establish a
+full benchmark score, and `training_performed` remains false.
+
 ## Deterministic checks
 
 Run the CPU suite:
@@ -85,3 +116,15 @@ All scripts are offline-only at execution time. Output is written beneath
 `/workspace/zhujinxian/outputs/robomme_memer_repro/` (training uses the
 separate `robomme_training_jobs` root). A completed closed-loop run is a
 minimal simulator reproduction, not a benchmark reproduction.
+
+## Next steps
+
+1. Run more tasks, episodes, and seeds for Oracle, QwenVL, and MemER, then
+   aggregate task-level success rates and confidence intervals.
+2. Inspect the ordinary QwenVL timeout and determine whether it is a policy
+   failure or only needs a larger action budget before comparing baselines.
+3. Keep SwiftShader as the reproducible fallback while separately diagnosing
+   native NVIDIA Vulkan availability and performance on H800 worker nodes.
+4. Run the official full evaluation protocol before making benchmark-level
+   claims. Training is optional and should begin only after a prepared VLA
+   dataset is available and an evaluation result motivates a new checkpoint.

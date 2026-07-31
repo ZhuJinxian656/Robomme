@@ -2,6 +2,22 @@
 
 ### [Website](https://robomme.github.io/) | [Paper](https://arxiv.org/abs/2603.04639) | [Benchmark Repo](https://github.com/RoboMME/robomme_benchmark) | [Dataset](https://huggingface.co/datasets/Yinpei/robomme_data_h5) | [Models](https://huggingface.co/Yinpei/mme_vla_suite) | [Leaderboard](https://robomme.github.io/leaderboard.html)
 
+## MemER reproduction status
+
+This fork adds an observable, offline-first reproduction of the released MemER
+evaluation path. On 2026-07-31, a bounded `ButtonUnmask` episode-0 closed-loop
+run completed on two H800 GPUs: Oracle succeeded in 238 actions, the ordinary
+QwenVL baseline timed out after 257 actions, and MemER succeeded in 249 actions.
+All three simulator episodes used the automatic CPU SwiftShader rendering
+fallback because native NVIDIA Vulkan was unavailable on the allocated node.
+
+This is a one-episode integration result, not a reproduction of the full
+RoboMME benchmark score. No model training was performed. See
+[`research/memer_repro/README.md`](research/memer_repro/README.md) for pinned
+resources, commands, validation details, limitations, and next steps. Model
+weights, datasets, local environments, videos, and run outputs are deliberately
+excluded from Git.
+
 ## 🧭 Outline
 
 - [Updates](https://github.com/RoboMME/robomme_policy_learning?tab=readme-ov-file#%EF%B8%8F-updates)
