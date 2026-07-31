@@ -1,0 +1,65 @@
+{
+  "authoritative_output": {
+    "run_manifest_path": "/workspace/zhujinxian/outputs/robomme_history_probe/robomme-history-probe-v0-20260729T083909Z/run_manifest.json",
+    "run_manifest_sha256": "85624af6ec8d6ca690827ba6ce05bf9883ea9048b2aadc8018d390a597f7a72f",
+    "summary_path": "/workspace/zhujinxian/outputs/robomme_history_probe/robomme-history-probe-v0-20260729T083909Z/summary.json",
+    "summary_sha256": "cfb4a36ff41f70ebe2730c809f22695a5e3032aafac15a38b6cf92df2bae3cae"
+  },
+  "conditions": [
+    "correct_uniform",
+    "zero_memory",
+    "same_episode_shuffled",
+    "same_episode_reversed",
+    "cross_episode_swapped",
+    "distractor_augmented",
+    "random_history"
+  ],
+  "contrast_overall": {
+    "correct_vs_distractor": {
+      "flow_loss_gap_comparison_minus_correct_mean": 0.02663567205618733,
+      "prediction_rmse_delta_vs_correct_mean": 0.13259823697911488
+    },
+    "correct_vs_reversed": {
+      "flow_loss_gap_comparison_minus_correct_mean": 0.02965294891659198,
+      "prediction_rmse_delta_vs_correct_mean": 0.1524462065928461
+    },
+    "correct_vs_shuffled": {
+      "flow_loss_gap_comparison_minus_correct_mean": 0.02406856072046537,
+      "prediction_rmse_delta_vs_correct_mean": 0.12547568516017568
+    },
+    "correct_vs_swapped": {
+      "flow_loss_gap_comparison_minus_correct_mean": 0.023131617745079325,
+      "prediction_rmse_delta_vs_correct_mean": 0.11793146567770811
+    },
+    "correct_vs_zero": {
+      "flow_loss_gap_comparison_minus_correct_mean": 0.01787963367594614,
+      "prediction_rmse_delta_vs_correct_mean": 0.11588219394320658
+    }
+  },
+  "correct_only_smoke": {
+    "completed": true,
+    "completed_distinct_targets": 2,
+    "memory_token_count": 512,
+    "official_parity_max_abs_error": 0.0,
+    "status": "completed"
+  },
+  "distinct_sample_count": 256,
+  "full_probe": {
+    "completed_at_utc": "2026-07-29T08:43:29.806059+00:00",
+    "row_count": 1792,
+    "started_after_correct_only_smoke": true,
+    "status": "completed"
+  },
+  "result_scope": "offline paired loss and prediction sensitivity only; no simulator episode",
+  "run_name": "robomme-history-probe-v0-20260729T083909Z",
+  "schema_version": 1,
+  "seeds": [
+    0
+  ],
+  "tasks": [
+    "PickXtimes",
+    "VideoUnmaskSwap",
+    "VideoPlaceOrder"
+  ],
+  "training_performed": false
+}

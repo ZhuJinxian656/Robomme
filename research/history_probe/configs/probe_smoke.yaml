@@ -1,0 +1,25 @@
+schema_version: 1
+tasks:
+  - PickXtimes
+  - VideoUnmaskSwap
+  - VideoPlaceOrder
+conditions:
+  - correct_uniform
+  - zero_memory
+  - same_episode_shuffled
+  - same_episode_reversed
+  - cross_episode_swapped
+  - distractor_augmented
+  - random_history
+seeds: [0]
+max_samples: 4
+batch_size: 1
+num_workers: 0
+smoke_correct_samples: 2
+episode_catalog: null
+scan_limit: 50000
+min_timestep: 32
+distractor_frames: 8
+near_keyframe_radius: 3
+parity_atol: 2.0e-5
+parity_rtol: 2.0e-5
