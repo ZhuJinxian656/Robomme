@@ -68,6 +68,7 @@ class Args:
     fail_on_memer_parse_error: bool = False
     per_high_level_call_log: str = ""
     per_episode_log: str = ""
+    render_backend: str = ""  # unset keeps ManiSkill's default renderer
     subgoal_keep_period: int = 1 # ever subgoal should be kept for this many steps
     # this can accelerate the evaluation process for symbolic memory
     # In our experiments, we just set this to 1
@@ -339,7 +340,12 @@ def evaluate(args: Args):
             if task_name not in log_dict:
                 log_dict[task_name] = {}
 
-            env_runner = EnvRunner(task_name, video_save_dir, max_steps=args.max_steps)
+            env_runner = EnvRunner(
+                task_name,
+                video_save_dir,
+                max_steps=args.max_steps,
+                render_backend=args.render_backend or None,
+            )
             num_episodes = env_runner.num_episodes
 
             success_flag = "unknown"

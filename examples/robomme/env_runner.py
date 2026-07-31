@@ -13,6 +13,23 @@ from utils import TASK_NAME_LIST
 np.set_printoptions(precision=4, suppress=True)
 
 
+def preserve_pci_render_backend() -> None:
+    """Keep explicit PCI device selectors intact on ManiSkill 3.0.0b21."""
+    from mani_skill.envs.utils.system import backend as backend_utils
+
+    if getattr(backend_utils, "_robomme_preserves_pci_backend", False):
+        return
+    original = backend_utils.parse_backend_device_id
+
+    def parse_backend_device_id(backend: str) -> tuple[str, int | None]:
+        if backend.startswith("pci:"):
+            return backend, None
+        return original(backend)
+
+    backend_utils.parse_backend_device_id = parse_backend_device_id
+    backend_utils._robomme_preserves_pci_backend = True
+
+
 def pack_state(joint_state: np.ndarray, gripper_state: np.ndarray) -> np.ndarray:
     # pack into 8-dim state, same as the joint action space
     return np.concatenate([joint_state, gripper_state[:1]], axis=0, dtype=np.float32)
@@ -23,11 +40,18 @@ class EnvRunner:
     expose initial observation and step API, and optional subgoal oracles.
     """
 
-    def __init__(self, env_id: str, video_save_dir: str, max_steps: int = 1300) -> None:
+    def __init__(
+        self,
+        env_id: str,
+        video_save_dir: str,
+        max_steps: int = 1300,
+        render_backend: str | None = None,
+    ) -> None:
         if env_id not in TASK_NAME_LIST:
             raise ValueError(f"Environment ID {env_id} not in {TASK_NAME_LIST}")
         self.env_id = env_id
         self.video_save_dir = video_save_dir
+        self.render_backend = render_backend
 
         self.env_builder = BenchmarkEnvBuilder(
             env_id=env_id,
@@ -48,7 +72,12 @@ class EnvRunner:
 
     def make_env(self, episode_id: int) -> None:
         """Build and set the active env for the given episode."""
-        self.env = self.env_builder.make_env_for_episode(episode_id)
+        if self.render_backend and self.render_backend.startswith("pci:"):
+            preserve_pci_render_backend()
+        self.env = self.env_builder.make_env_for_episode(
+            episode_id,
+            render_backend=self.render_backend,
+        )
         self.episode_id = episode_id
         self.difficulty = self.env.unwrapped.difficulty
 

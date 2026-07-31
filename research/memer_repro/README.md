@@ -54,18 +54,23 @@ The development shell intentionally has no GPU.
 - Allocate exactly one H800 (80 GB) and run
   `/bin/bash scripts/robomme_memer_offline_smoke_1xh800.sh`.
 - Allocate exactly two H800s (80 GB each), set
-  `NVIDIA_DRIVER_CAPABILITIES=compute,graphics,utility,video` (or `all`) in the
-  task environment before the container starts, and run
+  `NVIDIA_DRIVER_CAPABILITIES=compute,utility` (or `all`), and run
   `/bin/bash scripts/robomme_memer_closed_loop_2xh800.sh`.
-  GPU 0 hosts GroundSG; GPU 1 runs RoboMME and the VLM. The entrypoint enforces
-  Oracle, ordinary QwenVL grounded, then MemER on ButtonUnmask episode 0.
-  It uses the Vulkan loader and vendor manifests from the simulator environment
-  below `/workspace/zhujinxian`, resolves the runtime-mounted NVIDIA driver to
-  a run-local ICD, and proves a CUDA SAPIEN RenderSystem before restoring the
-  policy checkpoint. It never installs packages into the task image. The
-  host-matched NVIDIA driver library itself must still be injected by the GPU
-  runtime; exporting driver capabilities only inside the shell entry command is
-  too late to request that mount.
+  GPU 0 hosts GroundSG; GPU 1 runs the VLM, while CPU SwiftShader renders the
+  RoboMME cameras because H800 is not exposed as a SAPIEN rendering device.
+  The entrypoint enforces Oracle, ordinary QwenVL grounded, then MemER on
+  ButtonUnmask episode 0, with a recorded 256-action diagnostic bound that can
+  be overridden through `MAX_STEPS`.
+
+  The renderer is extracted beneath `/workspace/zhujinxian/envs` from Google
+  Chrome for Testing Stable `151.0.7922.71` (revision `1654411`). The pinned
+  120,170,857-byte archive SHA-256 is
+  `7dd9d23b46fa7a9bfa26f1af96f413e0514c32698f6a43a57e1ade48d88a6578`.
+  The entrypoint verifies the extracted library and ICD with workspace Python,
+  selects the supported SwiftShader device as `pci:0`, and proves a SAPIEN
+  RenderSystem before restoring the policy checkpoint. It never installs or
+  modifies packages in the task image, and unset eval arguments retain the
+  released ManiSkill renderer default.
 - `/bin/bash scripts/train_mme_vla_h800.sh` is the future 1-8 H800 training
   entrypoint. It auto-detects the allocation, derives a divisible global batch,
   uses all visible devices for FSDP, and fails before JAX initialization unless

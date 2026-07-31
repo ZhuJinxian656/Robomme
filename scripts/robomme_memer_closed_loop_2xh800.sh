@@ -14,10 +14,14 @@ readonly RUN_NAME="${RUN_NAME:-run-$(date -u +%Y%m%dT%H%M%SZ)}"
 readonly RUN_DIR="${OUTPUT_ROOT}/${RUN_NAME}"
 readonly PORT="${PORT:-18131}"
 readonly SEED="${SEED:-7}"
+readonly MAX_STEPS="${MAX_STEPS:-256}"
 readonly PINNED_UPSTREAM="ecf086c3be7c2223167d9bb2f6ef1f0a6e24353b"
 readonly MANIFEST_TOOL="${REPO}/research/memer_repro/job_manifest.py"
 readonly VULKAN_TOOL="${REPO}/research/memer_repro/vulkan_preflight.py"
 readonly SAPIEN_VULKAN_DIR="${WORK_ROOT}/envs/robomme-sim/lib/python3.11/site-packages/sapien/vulkan_library"
+readonly SWIFTSHADER_DIR="${WORK_ROOT}/envs/swiftshader-chrome-151.0.7922.71"
+readonly SWIFTSHADER_LIB_SHA256="bb4ad8daddfcaac69154f498c16242cc581f8289350cb0ab0e4822a4dd23724c"
+readonly SWIFTSHADER_ICD_SHA256="c9eef28b6b984fec220ef0abfecc40b502d46946706e47bfe97707027cb818bd"
 SERVER_PID=""
 JOB_STATUS="failed"
 die() { printf 'ERROR: %s\n' "$*" >&2; exit 1; }
@@ -64,7 +68,7 @@ run_eval() {
     local method="$1"
     shift
     record_order "$method" started
-    CUDA_VISIBLE_DEVICES=1 "$SIM_PYTHON" "$REPO/examples/robomme/eval.py"         --args.host=127.0.0.1 --args.port="$PORT" --args.only-tasks=ButtonUnmask         --args.episode-ids=0 --args.max-episodes-per-task=1 --args.max-steps=1300         --args.save-dir="${RUN_DIR}/evaluations" --args.policy-name=groundsg         --args.model-ckpt-id=79999 --args.model-seed="$SEED"         --args.subgoal-type=grounded_subgoal --args.per-episode-log="${RUN_DIR}/${method}_episode.jsonl" "$@"         > >(tee -a "${RUN_DIR}/${method}.log") 2>&1
+    CUDA_VISIBLE_DEVICES=1 "$SIM_PYTHON" "$REPO/examples/robomme/eval.py"         --args.host=127.0.0.1 --args.port="$PORT" --args.only-tasks=ButtonUnmask         --args.episode-ids=0 --args.max-episodes-per-task=1 --args.max-steps="$MAX_STEPS"         --args.save-dir="${RUN_DIR}/evaluations" --args.policy-name=groundsg         --args.model-ckpt-id=79999 --args.model-seed="$SEED"         --args.subgoal-type=grounded_subgoal --args.render-backend=pci:0 --args.per-episode-log="${RUN_DIR}/${method}_episode.jsonl" "$@"         > >(tee -a "${RUN_DIR}/${method}.log") 2>&1
     record_order "$method" completed
 }
 [[ -x "$POLICY_PYTHON" ]] || die "missing policy Python: $POLICY_PYTHON"
@@ -86,20 +90,24 @@ mapfile -t GPU_NAMES < <(nvidia-smi --query-gpu=name --format=csv,noheader)
 [[ "${#GPU_NAMES[@]}" -eq 2 ]] || die "closed loop requires exactly two visible GPUs; found ${#GPU_NAMES[@]}"
 for gpu in "${GPU_NAMES[@]}"; do [[ "$gpu" == *H800* ]] || die "expected H800 GPUs, found ${GPU_NAMES[*]}"; done
 case ",${NVIDIA_DRIVER_CAPABILITIES:-}," in
-    *,all,*|*,graphics,*) ;;
-    *) die "NVIDIA_DRIVER_CAPABILITIES must include graphics (set it in the task environment before container creation)" ;;
+    *,all,*|*,compute,*) ;;
+    *) die "NVIDIA_DRIVER_CAPABILITIES must include compute" ;;
 esac
 [[ -f "${SAPIEN_VULKAN_DIR}/libvulkan.so.1.3.224" ]] || die "missing workspace SAPIEN Vulkan loader"
-[[ -f "${SAPIEN_VULKAN_DIR}/10_nvidia.json" ]] || die "missing workspace EGL vendor manifest"
+[[ -f "${SWIFTSHADER_DIR}/libvk_swiftshader.so" ]] || die "missing workspace SwiftShader library"
+[[ -f "${SWIFTSHADER_DIR}/vk_swiftshader_icd.json" ]] || die "missing workspace SwiftShader ICD"
+[[ -f "${SWIFTSHADER_DIR}/manifest.json" ]] || die "missing workspace SwiftShader manifest"
+[[ "$MAX_STEPS" =~ ^[1-9][0-9]*$ ]] || die "MAX_STEPS must be a positive integer"
 unset HTTP_PROXY HTTPS_PROXY ALL_PROXY http_proxy https_proxy all_proxy HF_TOKEN HUGGING_FACE_HUB_TOKEN WANDB_API_KEY || true
 export OPENPI_DATA_HOME="${WORK_ROOT}/openpi_data/robomme"
 export HF_HOME="${WORK_ROOT}/cache/huggingface"
 export XDG_CACHE_HOME="${WORK_ROOT}/cache/xdg"
 export JAX_COMPILATION_CACHE_DIR="${WORK_ROOT}/cache/jax"
 export HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1 WANDB_MODE=disabled WANDB_DISABLED=true TOKENIZERS_PARALLELISM=false PYTHONNOUSERSITE=1
-export XLA_PYTHON_CLIENT_PREALLOCATE=false MUJOCO_GL=egl SAPIEN_RENDER_DEVICE=cuda
+export XLA_PYTHON_CLIENT_PREALLOCATE=false MUJOCO_GL=egl SAPIEN_RENDER_DEVICE=pci:0
 export SAPIEN_VULKAN_LIBRARY_PATH="${SAPIEN_VULKAN_DIR}/libvulkan.so.1.3.224"
-export __EGL_VENDOR_LIBRARY_FILENAMES="${SAPIEN_VULKAN_DIR}/10_nvidia.json"
+export VK_ICD_FILENAMES="${SWIFTSHADER_DIR}/vk_swiftshader_icd.json"
+export LD_LIBRARY_PATH="${SWIFTSHADER_DIR}${LD_LIBRARY_PATH:+:${LD_LIBRARY_PATH}}"
 cd "$REPO"
 mkdir -p "$RUN_DIR" "$HF_HOME" "$XDG_CACHE_HOME" "$JAX_COMPILATION_CACHE_DIR"
 export XDG_RUNTIME_DIR="${RUN_DIR}/xdg_runtime"
@@ -110,13 +118,29 @@ trap finalize EXIT
 nvidia-smi --query-gpu=index,name,uuid,driver_version,memory.total --format=csv,noheader >"${RUN_DIR}/gpu_inventory.txt"
 git -C "$REPO" rev-parse HEAD >"${RUN_DIR}/source_commit.txt"
 "$SIM_PYTHON" "$MANIFEST_TOOL" start --run-dir "$RUN_DIR" --stage closed_loop_button_unmask_ep0 --source-commit "$(<"${RUN_DIR}/source_commit.txt")" --required-gpus 2 --entrypoint "$REPO/scripts/robomme_memer_closed_loop_2xh800.sh"
-mapfile -t VULKAN_ENV < <(CUDA_VISIBLE_DEVICES=1 "$SIM_PYTHON" "$VULKAN_TOOL" prepare --run-dir "$RUN_DIR")
-[[ "${#VULKAN_ENV[@]}" -eq 2 ]] || die "Vulkan prepare did not return ICD and driver-directory records"
-export VK_ICD_FILENAMES="${VULKAN_ENV[0]}"
-if [[ -n "${VULKAN_ENV[1]}" ]]; then
-    export LD_LIBRARY_PATH="${VULKAN_ENV[1]}${LD_LIBRARY_PATH:+:${LD_LIBRARY_PATH}}"
-fi
-CUDA_VISIBLE_DEVICES=1 "$SIM_PYTHON" "$VULKAN_TOOL" probe --output "${RUN_DIR}/vulkan_preflight.json"
+"$SIM_PYTHON" "$VULKAN_TOOL" verify-swiftshader \
+    --root "$SWIFTSHADER_DIR" \
+    --output "${RUN_DIR}/swiftshader_manifest.json" \
+    --library-sha256 "$SWIFTSHADER_LIB_SHA256" \
+    --icd-sha256 "$SWIFTSHADER_ICD_SHA256"
+"$SIM_PYTHON" - "${RUN_DIR}/run_config.json" "$SEED" "$MAX_STEPS" <<'PY'
+import json
+import sys
+from pathlib import Path
+payload = {
+    "schema_version": 1,
+    "seed": int(sys.argv[2]),
+    "max_steps": int(sys.argv[3]),
+    "task": "ButtonUnmask",
+    "episode_ids": [0],
+    "method_order": ["oracle", "qwenvl", "memer"],
+    "render_backend": "pci:0",
+    "renderer": "SwiftShader CPU Vulkan",
+    "training_performed": False,
+}
+Path(sys.argv[1]).write_text(json.dumps(payload, indent=2, sort_keys=True) + "\n")
+PY
+CUDA_VISIBLE_DEVICES=1 "$SIM_PYTHON" "$VULKAN_TOOL" probe --device pci:0 --output "${RUN_DIR}/vulkan_preflight.json"
 "$SIM_PYTHON" "$REPO/research/memer_repro/resource_audit.py" audit     --output "${RUN_DIR}/resource_manifest.json" --require-all
 CUDA_VISIBLE_DEVICES=0 XLA_PYTHON_CLIENT_MEM_FRACTION=0.90 "$POLICY_PYTHON" "$REPO/scripts/serve_policy.py"     "--seed=${SEED}" "--port=${PORT}" policy:checkpoint     "--policy.dir=${POLICY_CKPT}" "--policy.config=mme_vla_suite"     >"${RUN_DIR}/policy_server.log" 2>&1 &
 SERVER_PID="$!"

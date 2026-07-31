@@ -27,15 +27,30 @@ def test_gpu_allocation_and_method_order_are_explicit() -> None:
     assert oracle < qwenvl < memer
 
 
-def test_closed_loop_proves_workspace_vulkan_before_policy_restore() -> None:
+def test_closed_loop_proves_workspace_cpu_vulkan_before_policy_restore() -> None:
     script = CLOSED_LOOP.read_text()
 
-    assert "SAPIEN_RENDER_DEVICE=cuda" in script
+    assert "SAPIEN_RENDER_DEVICE=pci:0" in script
     assert "SAPIEN_VULKAN_LIBRARY_PATH" in script
     assert "/workspace/zhujinxian" in script
-    assert "NVIDIA_DRIVER_CAPABILITIES must include graphics" in script
+    assert "swiftshader-chrome-151.0.7922.71" in script
+    assert "--args.render-backend=pci:0" in script
     assert "vulkan_preflight.py" in script
     assert "driver_version" in script
-    assert 'export LD_LIBRARY_PATH="${VULKAN_ENV[1]}' in script
     policy_launch = "CUDA_VISIBLE_DEVICES=0 XLA_PYTHON_CLIENT_MEM_FRACTION=0.90"
     assert script.index('"$VULKAN_TOOL" probe') < script.index(policy_launch)
+
+
+def test_optional_render_backend_preserves_unset_default_and_pci_selector() -> None:
+    eval_source = (REPO_ROOT / "examples/robomme/eval.py").read_text()
+    runner_source = (REPO_ROOT / "examples/robomme/env_runner.py").read_text()
+    resolver_source = (
+        REPO_ROOT
+        / "third_party/robomme_benchmark/src/robomme/env_record_wrapper/episode_config_resolver.py"
+    ).read_text()
+
+    assert 'render_backend: str = ""' in eval_source
+    assert "render_backend=args.render_backend or None" in eval_source
+    assert 'if backend.startswith("pci:")' in runner_source
+    assert "preserve_pci_render_backend()" in runner_source
+    assert 'env_kwargs["render_backend"] = render_backend' in resolver_source

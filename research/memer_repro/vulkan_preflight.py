@@ -1,4 +1,4 @@
-"""Resolve and prove the NVIDIA Vulkan runtime before a RoboMME GPU rollout."""
+"""Resolve, verify, and prove Vulkan runtimes before a RoboMME rollout."""
 
 from __future__ import annotations
 
@@ -7,6 +7,7 @@ from collections.abc import Iterable
 import ctypes
 from datetime import UTC
 from datetime import datetime
+import hashlib
 from importlib.metadata import version
 import json
 import os
@@ -274,7 +275,63 @@ def prepare(run_dir: Path) -> Path:
     raise RuntimeError(str(report["error"]))
 
 
-def probe(output: Path) -> None:
+def _sha256(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as handle:
+        for chunk in iter(lambda: handle.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def verify_swiftshader(
+    root: Path,
+    output: Path,
+    library_sha256: str,
+    icd_sha256: str,
+) -> None:
+    expected = {
+        "libvk_swiftshader.so": library_sha256,
+        "vk_swiftshader_icd.json": icd_sha256,
+    }
+    files: dict[str, object] = {}
+    report: dict[str, object] = {
+        "schema_version": 1,
+        "timestamp_utc": _timestamp(),
+        "status": "failed",
+        "root": str(root),
+        "expected": expected,
+        "files": files,
+    }
+    try:
+        for name, expected_hash in expected.items():
+            path = root / name
+            actual = _sha256(path)
+            files[name] = {
+                "bytes": path.stat().st_size,
+                "sha256": actual,
+            }
+            if actual != expected_hash:
+                raise RuntimeError(f"checksum mismatch for {path}: {actual}")
+        manifest_path = root / "manifest.json"
+        manifest = json.loads(manifest_path.read_text())
+        report["source_manifest"] = str(manifest_path)
+        report["distribution"] = manifest.get("distribution")
+        report["version"] = manifest.get("version")
+        icd = json.loads((root / "vk_swiftshader_icd.json").read_text())
+        library_path = icd.get("ICD", {}).get("library_path")
+        if library_path != "./libvk_swiftshader.so":
+            raise RuntimeError(f"unexpected SwiftShader ICD library path: {library_path}")
+        report["icd_library_path"] = library_path
+        report["status"] = "ready"
+    except Exception as exc:
+        report["error_type"] = type(exc).__name__
+        report["error"] = str(exc)
+        _write_json(output, report)
+        raise
+    _write_json(output, report)
+
+
+def probe(output: Path, device_name: str) -> None:
     report: dict[str, object] = {
         "schema_version": 1,
         "timestamp_utc": _timestamp(),
@@ -286,7 +343,7 @@ def probe(output: Path) -> None:
 
         report["sapien_version"] = version("sapien")
         report["device_summary"] = str(sapien.render.get_device_summary())
-        device = sapien.Device("cuda")
+        device = sapien.Device(device_name)
         report["requested_device"] = str(device)
         render_system = sapien.render.RenderSystem(device)
         report["render_system"] = str(render_system)
@@ -307,6 +364,12 @@ def main() -> int:
     prepare_parser.add_argument("--run-dir", type=Path, required=True)
     probe_parser = subparsers.add_parser("probe")
     probe_parser.add_argument("--output", type=Path, required=True)
+    probe_parser.add_argument("--device", default="cuda")
+    verify_parser = subparsers.add_parser("verify-swiftshader")
+    verify_parser.add_argument("--root", type=Path, required=True)
+    verify_parser.add_argument("--output", type=Path, required=True)
+    verify_parser.add_argument("--library-sha256", required=True)
+    verify_parser.add_argument("--icd-sha256", required=True)
     args = parser.parse_args()
 
     try:
@@ -318,8 +381,15 @@ def main() -> int:
             selected_library = Path(str(report["selected_library"]))
             print(icd_path)
             print(selected_library.parent if selected_library.is_absolute() else "")
+        elif args.command == "probe":
+            probe(args.output, args.device)
         else:
-            probe(args.output)
+            verify_swiftshader(
+                args.root,
+                args.output,
+                args.library_sha256,
+                args.icd_sha256,
+            )
     except Exception as exc:
         print(f"VULKAN_PREFLIGHT_ERROR: {type(exc).__name__}: {exc}", file=sys.stderr)
         return 2
