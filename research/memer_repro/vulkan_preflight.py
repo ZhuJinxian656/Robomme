@@ -331,6 +331,53 @@ def verify_swiftshader(
     _write_json(output, report)
 
 
+def verify_sapien_overlay(root: Path, output: Path, manifest_sha256: str) -> None:
+    manifest_path = root / "manifest.json"
+    report: dict[str, object] = {
+        "schema_version": 1,
+        "timestamp_utc": _timestamp(),
+        "status": "failed",
+        "root": str(root),
+        "expected_manifest_sha256": manifest_sha256,
+    }
+    try:
+        actual_manifest_sha256 = _sha256(manifest_path)
+        report["manifest_sha256"] = actual_manifest_sha256
+        if actual_manifest_sha256 != manifest_sha256:
+            raise RuntimeError(
+                "SAPIEN overlay manifest checksum mismatch: "
+                f"{actual_manifest_sha256}"
+            )
+        manifest = json.loads(manifest_path.read_text())
+        if manifest.get("version") != "3.0.0b1":
+            raise RuntimeError(
+                f"unexpected SAPIEN overlay version: {manifest.get('version')}"
+            )
+        files = manifest.get("files")
+        if not isinstance(files, dict) or not files:
+            raise RuntimeError("SAPIEN overlay manifest has no file records")
+        verified_bytes = 0
+        for relative, expected in files.items():
+            path = root / relative
+            actual = _sha256(path)
+            if actual != expected["sha256"]:
+                raise RuntimeError(f"SAPIEN overlay checksum mismatch: {path}")
+            if path.stat().st_size != expected["bytes"]:
+                raise RuntimeError(f"SAPIEN overlay size mismatch: {path}")
+            verified_bytes += expected["bytes"]
+        report["version"] = manifest["version"]
+        report["file_count"] = len(files)
+        report["verified_bytes"] = verified_bytes
+        report["source"] = manifest.get("source")
+        report["status"] = "ready"
+    except Exception as exc:
+        report["error_type"] = type(exc).__name__
+        report["error"] = str(exc)
+        _write_json(output, report)
+        raise
+    _write_json(output, report)
+
+
 def probe(output: Path, device_name: str) -> None:
     report: dict[str, object] = {
         "schema_version": 1,
@@ -341,7 +388,8 @@ def probe(output: Path, device_name: str) -> None:
     try:
         import sapien
 
-        report["sapien_version"] = version("sapien")
+        report["sapien_version"] = getattr(sapien, "__version__", version("sapien"))
+        report["sapien_module"] = str(Path(sapien.__file__).resolve())
         report["device_summary"] = str(sapien.render.get_device_summary())
         device = sapien.Device(device_name)
         report["requested_device"] = str(device)
@@ -370,6 +418,10 @@ def main() -> int:
     verify_parser.add_argument("--output", type=Path, required=True)
     verify_parser.add_argument("--library-sha256", required=True)
     verify_parser.add_argument("--icd-sha256", required=True)
+    overlay_parser = subparsers.add_parser("verify-sapien-overlay")
+    overlay_parser.add_argument("--root", type=Path, required=True)
+    overlay_parser.add_argument("--output", type=Path, required=True)
+    overlay_parser.add_argument("--manifest-sha256", required=True)
     args = parser.parse_args()
 
     try:
@@ -383,12 +435,18 @@ def main() -> int:
             print(selected_library.parent if selected_library.is_absolute() else "")
         elif args.command == "probe":
             probe(args.output, args.device)
-        else:
+        elif args.command == "verify-swiftshader":
             verify_swiftshader(
                 args.root,
                 args.output,
                 args.library_sha256,
                 args.icd_sha256,
+            )
+        else:
+            verify_sapien_overlay(
+                args.root,
+                args.output,
+                args.manifest_sha256,
             )
     except Exception as exc:
         print(f"VULKAN_PREFLIGHT_ERROR: {type(exc).__name__}: {exc}", file=sys.stderr)

@@ -26,6 +26,12 @@ def _write_json(path: Path, payload: dict[str, object]) -> None:
     temporary.replace(path)
 
 
+def _json_scalar(value: object) -> object:
+    """Convert scalar tensor/array values returned by ManiSkill to JSON values."""
+    item = getattr(value, "item", None)
+    return item() if callable(item) else value
+
+
 def run(output: Path, steps: int, source_commit: str) -> None:
     if steps <= 0:
         raise ValueError("steps must be positive")
@@ -54,7 +60,7 @@ def run(output: Path, steps: int, source_commit: str) -> None:
         runner.make_env(0)
         initial = runner.get_init_obs()
         payload["build_and_reset_seconds"] = time.perf_counter() - build_started
-        payload["difficulty"] = runner.difficulty
+        payload["difficulty"] = _json_scalar(runner.difficulty)
         payload["task_goal"] = initial["task_goal"]
         payload["render_device"] = str(runner.env.unwrapped.backend.render_device)
         payload["initial_observation"] = {
@@ -84,8 +90,8 @@ def run(output: Path, steps: int, source_commit: str) -> None:
         payload["actions_executed"] = completed
         payload["step_seconds_total"] = elapsed
         payload["seconds_per_step"] = elapsed / completed
-        payload["stopped"] = stopped
-        payload["last_status"] = last_status
+        payload["stopped"] = _json_scalar(stopped)
+        payload["last_status"] = _json_scalar(last_status)
         payload["status"] = "ready"
     except Exception as exc:
         payload["error_type"] = type(exc).__name__

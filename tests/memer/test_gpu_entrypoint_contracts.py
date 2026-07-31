@@ -27,18 +27,22 @@ def test_gpu_allocation_and_method_order_are_explicit() -> None:
     assert oracle < qwenvl < memer
 
 
-def test_closed_loop_proves_workspace_cpu_vulkan_before_policy_restore() -> None:
+def test_closed_loop_tries_proven_native_sapien_then_cpu_fallback() -> None:
     script = CLOSED_LOOP.read_text()
 
-    assert "SAPIEN_RENDER_DEVICE=pci:0" in script
+    assert "robomme-sapien-3.0.0b1-overlay" in script
+    assert "verify-sapien-overlay" in script
+    assert "SAPIEN_RENDER_DEVICE=cuda" in script
     assert "SAPIEN_VULKAN_LIBRARY_PATH" in script
     assert "/workspace/zhujinxian" in script
     assert "swiftshader-chrome-151.0.7922.71" in script
-    assert "--args.render-backend=pci:0" in script
+    assert "falling back to workspace SwiftShader CPU Vulkan" in script
+    assert '--args.render-backend="$RENDER_BACKEND"' in script
     assert "vulkan_preflight.py" in script
     assert "driver_version" in script
     policy_launch = "CUDA_VISIBLE_DEVICES=0 XLA_PYTHON_CLIENT_MEM_FRACTION=0.90"
-    assert script.index('"$VULKAN_TOOL" probe') < script.index(policy_launch)
+    assert script.index("--device cuda") < script.index(policy_launch)
+    assert script.index("--device pci:0") < script.index(policy_launch)
 
 
 def test_optional_render_backend_preserves_unset_default_and_pci_selector() -> None:

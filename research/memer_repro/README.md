@@ -54,21 +54,25 @@ The development shell intentionally has no GPU.
 - Allocate exactly one H800 (80 GB) and run
   `/bin/bash scripts/robomme_memer_offline_smoke_1xh800.sh`.
 - Allocate exactly two H800s (80 GB each), set
-  `NVIDIA_DRIVER_CAPABILITIES=compute,utility` (or `all`), and run
+  `NVIDIA_DRIVER_CAPABILITIES=all`, and run
   `/bin/bash scripts/robomme_memer_closed_loop_2xh800.sh`.
-  GPU 0 hosts GroundSG; GPU 1 runs the VLM, while CPU SwiftShader renders the
-  RoboMME cameras because H800 is not exposed as a SAPIEN rendering device.
+  GPU 0 hosts GroundSG; GPU 1 runs the simulator and VLM. The entrypoint first
+  loads the persistent SAPIEN 3.0.0b1 overlay that already completed an
+  H800 SAPIEN rollout on this cluster, then probes native NVIDIA Vulkan.
+  SAPIEN 3.0.2 remains in the base simulator environment but is not used by
+  this entrypoint because it found no rendering device on the same H800 nodes.
   The entrypoint enforces Oracle, ordinary QwenVL grounded, then MemER on
   ButtonUnmask episode 0, with a recorded 256-action diagnostic bound that can
   be overridden through `MAX_STEPS`.
 
-  The renderer is extracted beneath `/workspace/zhujinxian/envs` from Google
+  If that native probe fails, the same command automatically falls back to
+  CPU SwiftShader extracted beneath `/workspace/zhujinxian/envs` from Google
   Chrome for Testing Stable `151.0.7922.71` (revision `1654411`). The pinned
   120,170,857-byte archive SHA-256 is
   `7dd9d23b46fa7a9bfa26f1af96f413e0514c32698f6a43a57e1ade48d88a6578`.
-  The entrypoint verifies the extracted library and ICD with workspace Python,
-  selects the supported SwiftShader device as `pci:0`, and proves a SAPIEN
-  RenderSystem before restoring the policy checkpoint. It never installs or
+  Before policy restore, the entrypoint verifies all 1,192 SAPIEN overlay
+  files plus the SwiftShader library and ICD, selects the supported fallback
+  device as `pci:0`, and proves a SAPIEN RenderSystem. It never installs or
   modifies packages in the task image, and unset eval arguments retain the
   released ManiSkill renderer default.
 - `/bin/bash scripts/train_mme_vla_h800.sh` is the future 1-8 H800 training
