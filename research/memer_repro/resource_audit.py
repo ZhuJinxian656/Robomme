@@ -55,6 +55,7 @@ RESOURCES: dict[str, dict[str, Any]] = {
         "archive_bytes": 11_551_449_841,
         "archive_root": ("home/daiyp/MME-VLA-Suite/runs/ckpts/mme_vla_suite/symbolic-grounded-subgoal/79999"),
         "root": "79999",
+        "history_config": "symbolic-grounded-subgoal.yaml",
         "target": CKPT_ROOT / "mme_vla_suite/symbolic-grounded-subgoal/79999",
     },
 }
@@ -174,6 +175,23 @@ def adapter_base_compatibility(adapter_path: Path) -> dict[str, Any]:
     }
 
 
+def ensure_history_sidecar(checkpoint_target: Path, history_config: str) -> Path:
+    """Create the exact no-newline sidecar expected by released policy loading."""
+    config_source = REPO_ROOT / "src/mme_vla_suite/models/config/robomme" / history_config
+    if not config_source.is_file():
+        raise FileNotFoundError(config_source)
+    sidecar = checkpoint_target.parent / "history_config.txt"
+    if sidecar.exists():
+        actual = sidecar.read_text()
+        if actual != history_config:
+            raise ValueError(f"unexpected history sidecar content at {sidecar}: {actual!r} != {history_config!r}")
+        return sidecar
+    temporary = sidecar.with_suffix(".tmp")
+    temporary.write_text(history_config)
+    os.replace(temporary, sidecar)
+    return sidecar
+
+
 def member_relative_path(info: zipfile.ZipInfo, expected_root: str) -> Path:
     """Validate one member and return its path below the exact archive root."""
     archive_path = PurePosixPath(info.filename)
@@ -221,6 +239,7 @@ def extract_resource(name: str) -> Path:
         if name == "groundsg":
             if not (target / "params").is_dir():
                 raise FileExistsError(f"incomplete existing target: {target}")
+            ensure_history_sidecar(target, resource["history_config"])
         elif not all((target / filename).is_file() for filename in ADAPTER_FILES[:4]):
             raise FileExistsError(f"incomplete existing target: {target}")
         return target
@@ -255,6 +274,8 @@ def extract_resource(name: str) -> Path:
         elif not all((staged_target / filename).is_file() for filename in ADAPTER_FILES[:4]):
             raise ValueError("adapter inference extraction is incomplete")
         os.replace(staged_target, target)
+        if name == "groundsg":
+            ensure_history_sidecar(target, resource["history_config"])
     finally:
         archive_file.close()
         shutil.rmtree(staging, ignore_errors=True)
@@ -307,6 +328,18 @@ def audit(output: Path) -> dict[str, Any]:
                 "extracted_bytes": directory_bytes(target) if target.is_dir() else None,
             }
         )
+        if resource.get("history_config"):
+            sidecar = target.parent / "history_config.txt"
+            expected_content = resource["history_config"]
+            sidecar_record = file_record(sidecar)
+            sidecar_record.update(
+                {
+                    "expected_content": expected_content,
+                    "verified": sidecar.is_file() and sidecar.read_text() == expected_content,
+                    "config_source": str(REPO_ROOT / "src/mme_vla_suite/models/config/robomme" / expected_content),
+                }
+            )
+            audited_resources[name]["runtime_sidecar"] = sidecar_record
         if resource["classification"] == "lora_adapter" and target.is_dir():
             audited_resources[name]["adapter_files"] = {
                 filename: file_record(target / filename) for filename in ADAPTER_FILES if (target / filename).is_file()
@@ -349,6 +382,7 @@ def all_ready(manifest: dict[str, Any]) -> bool:
                 resource["classification"] != "lora_adapter"
                 or resource.get("base_compatibility", {}).get("compatible") is True
             )
+            and (not resource.get("history_config") or resource.get("runtime_sidecar", {}).get("verified") is True)
             for resource in manifest["resources"].values()
         )
     )
