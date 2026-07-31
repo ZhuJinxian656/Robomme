@@ -110,7 +110,12 @@ trap finalize EXIT
 nvidia-smi --query-gpu=index,name,uuid,driver_version,memory.total --format=csv,noheader >"${RUN_DIR}/gpu_inventory.txt"
 git -C "$REPO" rev-parse HEAD >"${RUN_DIR}/source_commit.txt"
 "$SIM_PYTHON" "$MANIFEST_TOOL" start --run-dir "$RUN_DIR" --stage closed_loop_button_unmask_ep0 --source-commit "$(<"${RUN_DIR}/source_commit.txt")" --required-gpus 2 --entrypoint "$REPO/scripts/robomme_memer_closed_loop_2xh800.sh"
-export VK_ICD_FILENAMES="$(CUDA_VISIBLE_DEVICES=1 "$SIM_PYTHON" "$VULKAN_TOOL" prepare --run-dir "$RUN_DIR")"
+mapfile -t VULKAN_ENV < <(CUDA_VISIBLE_DEVICES=1 "$SIM_PYTHON" "$VULKAN_TOOL" prepare --run-dir "$RUN_DIR")
+[[ "${#VULKAN_ENV[@]}" -eq 2 ]] || die "Vulkan prepare did not return ICD and driver-directory records"
+export VK_ICD_FILENAMES="${VULKAN_ENV[0]}"
+if [[ -n "${VULKAN_ENV[1]}" ]]; then
+    export LD_LIBRARY_PATH="${VULKAN_ENV[1]}${LD_LIBRARY_PATH:+:${LD_LIBRARY_PATH}}"
+fi
 CUDA_VISIBLE_DEVICES=1 "$SIM_PYTHON" "$VULKAN_TOOL" probe --output "${RUN_DIR}/vulkan_preflight.json"
 "$SIM_PYTHON" "$REPO/research/memer_repro/resource_audit.py" audit     --output "${RUN_DIR}/resource_manifest.json" --require-all
 CUDA_VISIBLE_DEVICES=0 XLA_PYTHON_CLIENT_MEM_FRACTION=0.90 "$POLICY_PYTHON" "$REPO/scripts/serve_policy.py"     "--seed=${SEED}" "--port=${PORT}" policy:checkpoint     "--policy.dir=${POLICY_CKPT}" "--policy.config=mme_vla_suite"     >"${RUN_DIR}/policy_server.log" 2>&1 &

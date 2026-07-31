@@ -36,5 +36,6 @@ def test_closed_loop_proves_workspace_vulkan_before_policy_restore() -> None:
     assert "NVIDIA_DRIVER_CAPABILITIES must include graphics" in script
     assert "vulkan_preflight.py" in script
     assert "driver_version" in script
+    assert 'export LD_LIBRARY_PATH="${VULKAN_ENV[1]}' in script
     policy_launch = "CUDA_VISIBLE_DEVICES=0 XLA_PYTHON_CLIENT_MEM_FRACTION=0.90"
     assert script.index('"$VULKAN_TOOL" probe') < script.index(policy_launch)

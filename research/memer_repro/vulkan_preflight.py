@@ -311,7 +311,13 @@ def main() -> int:
 
     try:
         if args.command == "prepare":
-            print(prepare(args.run_dir))
+            icd_path = prepare(args.run_dir)
+            report = json.loads(
+                (args.run_dir / "vulkan_preflight_prepare.json").read_text()
+            )
+            selected_library = Path(str(report["selected_library"]))
+            print(icd_path)
+            print(selected_library.parent if selected_library.is_absolute() else "")
         else:
             probe(args.output)
     except Exception as exc:
