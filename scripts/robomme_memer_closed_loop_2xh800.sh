@@ -16,6 +16,8 @@ readonly PORT="${PORT:-18131}"
 readonly SEED="${SEED:-7}"
 readonly PINNED_UPSTREAM="ecf086c3be7c2223167d9bb2f6ef1f0a6e24353b"
 readonly MANIFEST_TOOL="${REPO}/research/memer_repro/job_manifest.py"
+readonly VULKAN_TOOL="${REPO}/research/memer_repro/vulkan_preflight.py"
+readonly SAPIEN_VULKAN_DIR="${WORK_ROOT}/envs/robomme-sim/lib/python3.11/site-packages/sapien/vulkan_library"
 SERVER_PID=""
 JOB_STATUS="failed"
 die() { printf 'ERROR: %s\n' "$*" >&2; exit 1; }
@@ -83,21 +85,33 @@ command -v nvidia-smi >/dev/null || die "this entrypoint must run inside a GPU t
 mapfile -t GPU_NAMES < <(nvidia-smi --query-gpu=name --format=csv,noheader)
 [[ "${#GPU_NAMES[@]}" -eq 2 ]] || die "closed loop requires exactly two visible GPUs; found ${#GPU_NAMES[@]}"
 for gpu in "${GPU_NAMES[@]}"; do [[ "$gpu" == *H800* ]] || die "expected H800 GPUs, found ${GPU_NAMES[*]}"; done
-[[ "${NVIDIA_DRIVER_CAPABILITIES:-}" == "all" ]] || die "set NVIDIA_DRIVER_CAPABILITIES=all in the task environment"
+case ",${NVIDIA_DRIVER_CAPABILITIES:-}," in
+    *,all,*|*,graphics,*) ;;
+    *) die "NVIDIA_DRIVER_CAPABILITIES must include graphics (set it in the task environment before container creation)" ;;
+esac
+[[ -f "${SAPIEN_VULKAN_DIR}/libvulkan.so.1.3.224" ]] || die "missing workspace SAPIEN Vulkan loader"
+[[ -f "${SAPIEN_VULKAN_DIR}/10_nvidia.json" ]] || die "missing workspace EGL vendor manifest"
 unset HTTP_PROXY HTTPS_PROXY ALL_PROXY http_proxy https_proxy all_proxy HF_TOKEN HUGGING_FACE_HUB_TOKEN WANDB_API_KEY || true
 export OPENPI_DATA_HOME="${WORK_ROOT}/openpi_data/robomme"
 export HF_HOME="${WORK_ROOT}/cache/huggingface"
 export XDG_CACHE_HOME="${WORK_ROOT}/cache/xdg"
 export JAX_COMPILATION_CACHE_DIR="${WORK_ROOT}/cache/jax"
 export HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1 WANDB_MODE=disabled WANDB_DISABLED=true TOKENIZERS_PARALLELISM=false PYTHONNOUSERSITE=1
-export XLA_PYTHON_CLIENT_PREALLOCATE=false MUJOCO_GL=egl
+export XLA_PYTHON_CLIENT_PREALLOCATE=false MUJOCO_GL=egl SAPIEN_RENDER_DEVICE=cuda
+export SAPIEN_VULKAN_LIBRARY_PATH="${SAPIEN_VULKAN_DIR}/libvulkan.so.1.3.224"
+export __EGL_VENDOR_LIBRARY_FILENAMES="${SAPIEN_VULKAN_DIR}/10_nvidia.json"
 cd "$REPO"
 mkdir -p "$RUN_DIR" "$HF_HOME" "$XDG_CACHE_HOME" "$JAX_COMPILATION_CACHE_DIR"
+export XDG_RUNTIME_DIR="${RUN_DIR}/xdg_runtime"
+mkdir -p "$XDG_RUNTIME_DIR"
+chmod 700 "$XDG_RUNTIME_DIR"
 exec > >(tee -a "${RUN_DIR}/stdout.log") 2>&1
 trap finalize EXIT
-nvidia-smi -L >"${RUN_DIR}/gpu_inventory.txt"
+nvidia-smi --query-gpu=index,name,uuid,driver_version,memory.total --format=csv,noheader >"${RUN_DIR}/gpu_inventory.txt"
 git -C "$REPO" rev-parse HEAD >"${RUN_DIR}/source_commit.txt"
 "$SIM_PYTHON" "$MANIFEST_TOOL" start --run-dir "$RUN_DIR" --stage closed_loop_button_unmask_ep0 --source-commit "$(<"${RUN_DIR}/source_commit.txt")" --required-gpus 2 --entrypoint "$REPO/scripts/robomme_memer_closed_loop_2xh800.sh"
+export VK_ICD_FILENAMES="$(CUDA_VISIBLE_DEVICES=1 "$SIM_PYTHON" "$VULKAN_TOOL" prepare --run-dir "$RUN_DIR")"
+CUDA_VISIBLE_DEVICES=1 "$SIM_PYTHON" "$VULKAN_TOOL" probe --output "${RUN_DIR}/vulkan_preflight.json"
 "$SIM_PYTHON" "$REPO/research/memer_repro/resource_audit.py" audit     --output "${RUN_DIR}/resource_manifest.json" --require-all
 CUDA_VISIBLE_DEVICES=0 XLA_PYTHON_CLIENT_MEM_FRACTION=0.90 "$POLICY_PYTHON" "$REPO/scripts/serve_policy.py"     "--seed=${SEED}" "--port=${PORT}" policy:checkpoint     "--policy.dir=${POLICY_CKPT}" "--policy.config=mme_vla_suite"     >"${RUN_DIR}/policy_server.log" 2>&1 &
 SERVER_PID="$!"

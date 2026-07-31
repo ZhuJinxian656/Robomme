@@ -54,10 +54,18 @@ The development shell intentionally has no GPU.
 - Allocate exactly one H800 (80 GB) and run
   `/bin/bash scripts/robomme_memer_offline_smoke_1xh800.sh`.
 - Allocate exactly two H800s (80 GB each), set
-  `NVIDIA_DRIVER_CAPABILITIES=all`, and run
+  `NVIDIA_DRIVER_CAPABILITIES=compute,graphics,utility,video` (or `all`) in the
+  task environment before the container starts, and run
   `/bin/bash scripts/robomme_memer_closed_loop_2xh800.sh`.
   GPU 0 hosts GroundSG; GPU 1 runs RoboMME and the VLM. The entrypoint enforces
   Oracle, ordinary QwenVL grounded, then MemER on ButtonUnmask episode 0.
+  It uses the Vulkan loader and vendor manifests from the simulator environment
+  below `/workspace/zhujinxian`, resolves the runtime-mounted NVIDIA driver to
+  a run-local ICD, and proves a CUDA SAPIEN RenderSystem before restoring the
+  policy checkpoint. It never installs packages into the task image. The
+  host-matched NVIDIA driver library itself must still be injected by the GPU
+  runtime; exporting driver capabilities only inside the shell entry command is
+  too late to request that mount.
 - `/bin/bash scripts/train_mme_vla_h800.sh` is the future 1-8 H800 training
   entrypoint. It auto-detects the allocation, derives a divisible global batch,
   uses all visible devices for FSDP, and fails before JAX initialization unless

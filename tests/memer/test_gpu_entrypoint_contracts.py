@@ -25,3 +25,16 @@ def test_gpu_allocation_and_method_order_are_explicit() -> None:
     qwenvl = closed.index("run_eval qwenvl")
     memer = closed.index("run_eval memer")
     assert oracle < qwenvl < memer
+
+
+def test_closed_loop_proves_workspace_vulkan_before_policy_restore() -> None:
+    script = CLOSED_LOOP.read_text()
+
+    assert "SAPIEN_RENDER_DEVICE=cuda" in script
+    assert "SAPIEN_VULKAN_LIBRARY_PATH" in script
+    assert "/workspace/zhujinxian" in script
+    assert "NVIDIA_DRIVER_CAPABILITIES must include graphics" in script
+    assert "vulkan_preflight.py" in script
+    assert "driver_version" in script
+    policy_launch = "CUDA_VISIBLE_DEVICES=0 XLA_PYTHON_CLIENT_MEM_FRACTION=0.90"
+    assert script.index('"$VULKAN_TOOL" probe') < script.index(policy_launch)
