@@ -61,11 +61,27 @@ def main() -> int:
         count = frame_count(videos[0])
         if count < 2:
             raise RuntimeError(f"{method} did not record an executed action: {count} frames")
+        diagnostic_path = args.run_dir / f"{method}_episode.jsonl"
+        diagnostic_records = [json.loads(line) for line in diagnostic_path.read_text().splitlines() if line.strip()]
+        if len(diagnostic_records) != 1:
+            raise RuntimeError(f"{method} expected one episode diagnostic, found {len(diagnostic_records)}")
+        diagnostic = diagnostic_records[0]
+        if (
+            diagnostic.get("task") != "ButtonUnmask"
+            or diagnostic.get("episode_id") != 0
+            or diagnostic.get("action_count", 0) < 1
+            or diagnostic.get("status") in {"unknown", "error"}
+        ):
+            raise RuntimeError(f"{method} invalid episode diagnostic: {diagnostic}")
+
         summaries.append(
             {
                 "method": method,
                 "episode_completed": True,
                 "task_success": bool(episode_status),
+                "action_count": diagnostic["action_count"],
+                "episode_status": diagnostic["status"],
+                "episode_diagnostic": str(diagnostic_path),
                 "video": str(videos[0]),
                 "video_frames": count,
                 "progress": str(progress_path),

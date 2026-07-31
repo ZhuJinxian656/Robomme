@@ -67,6 +67,7 @@ class Args:
     keep_memer_artifacts: bool = False
     fail_on_memer_parse_error: bool = False
     per_high_level_call_log: str = ""
+    per_episode_log: str = ""
     subgoal_keep_period: int = 1 # ever subgoal should be kept for this many steps
     # this can accelerate the evaluation process for symbolic memory
     # In our experiments, we just set this to 1
@@ -151,14 +152,37 @@ class EpisodeEvaluator:
                 break
 
         if success_flag == "unknown":
+            self.record_episode_diagnostic(env_runner, epstate.count, success_flag)
             return "unknown"
 
         video_filename = f"{env_runner.env_id}_ep{env_runner.episode_id}_{success_flag}_{task_goal}_{env_runner.difficulty}.mp4"
         recorder.save_video(video_filename)
 
         subgoal_predictor.end_episode(epstate, success_flag)
+        self.record_episode_diagnostic(env_runner, epstate.count, success_flag)
         return success_flag
 
+    def record_episode_diagnostic(
+        self,
+        env_runner: EnvRunner,
+        action_count: int,
+        status: str,
+    ) -> None:
+        if not self.args.per_episode_log:
+            return
+        path = Path(self.args.per_episode_log).expanduser().resolve()
+        path.parent.mkdir(parents=True, exist_ok=True)
+        record = {
+            "schema_version": 1,
+            "timestamp_unix": time.time(),
+            "task": env_runner.env_id,
+            "episode_id": env_runner.episode_id,
+            "action_count": action_count,
+            "status": status,
+        }
+        with path.open("a", encoding="utf-8") as handle:
+            json.dump(record, handle, sort_keys=True)
+            handle.write("\n")
 
     def init_episode(
         self,

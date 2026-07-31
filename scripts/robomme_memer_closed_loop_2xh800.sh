@@ -52,7 +52,7 @@ run_eval() {
     local method="$1"
     shift
     record_order "$method" started
-    CUDA_VISIBLE_DEVICES=1 "$SIM_PYTHON" "$REPO/examples/robomme/eval.py"         --args.host=127.0.0.1 --args.port="$PORT" --args.only-tasks=ButtonUnmask         --args.episode-ids=0 --args.max-episodes-per-task=1 --args.max-steps=1300         --args.save-dir="${RUN_DIR}/evaluations" --args.policy-name=groundsg         --args.model-ckpt-id=79999 --args.model-seed="$SEED"         --args.subgoal-type=grounded_subgoal "$@"         > >(tee -a "${RUN_DIR}/${method}.log") 2>&1
+    CUDA_VISIBLE_DEVICES=1 "$SIM_PYTHON" "$REPO/examples/robomme/eval.py"         --args.host=127.0.0.1 --args.port="$PORT" --args.only-tasks=ButtonUnmask         --args.episode-ids=0 --args.max-episodes-per-task=1 --args.max-steps=1300         --args.save-dir="${RUN_DIR}/evaluations" --args.policy-name=groundsg         --args.model-ckpt-id=79999 --args.model-seed="$SEED"         --args.subgoal-type=grounded_subgoal --args.per-episode-log="${RUN_DIR}/${method}_episode.jsonl" "$@"         > >(tee -a "${RUN_DIR}/${method}.log") 2>&1
     record_order "$method" completed
 }
 [[ -x "$POLICY_PYTHON" ]] || die "missing policy Python: $POLICY_PYTHON"
