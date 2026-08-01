@@ -1,10 +1,10 @@
-from typing import Optional, Tuple, Any
+from typing import Optional, Tuple
 from pathlib import Path
 
 import os
 import shutil
 from env_runner import EnvRunner
-from utils import EpisodeState, SUBGOAL_TYPES, TASK_WITH_VIDEO_DEMO
+from utils import EpisodeState, TASK_WITH_VIDEO_DEMO
 
 try:
     from subgoal_prediction.gemini.api import GeminiModel
@@ -174,6 +174,9 @@ class QwenVLSubgoalPredictor(SubgoalPredictorBase):
             subgoal_type=self.args.subgoal_type,
             base_model_path=self.args.qwen_base_model_path,
             attn_impl=self.args.qwen_attn_impl,
+            high_level_log_path=self.args.per_high_level_call_log or None,
+            performance_trace=getattr(self.args, "_performance_trace", None),
+            gpu_device=self.args.gpu_device,
         )
         print(f"[robomme] QwenVL {self.args.subgoal_type} agent setup finished")
         
@@ -181,6 +184,7 @@ class QwenVLSubgoalPredictor(SubgoalPredictorBase):
         super().start_episode(epstate, env_runner)
         self.episode_dir = os.path.join(self.save_dir, self.env_name, f"ep{self.episode_id}")
         self.api.start_new_episode(self.episode_dir, epstate.image_buffer[:-1], self.task_goal)
+        self.api.set_episode_context(self.env_name, self.episode_id)
 
     def step(self, epstate: EpisodeState) -> None:
         self.video_buffer.append(epstate.image_buffer[-1])
@@ -222,7 +226,11 @@ class MemERSubgoalPredictor(SubgoalPredictorBase):
             implementation=self.args.memer_implementation,
             fail_on_parse_error=self.args.fail_on_memer_parse_error,
             high_level_log_path=self.args.per_high_level_call_log or None,
+            read_mode=self.args.memer_read_mode,
+            intervention_seed=self.args.memer_intervention_seed,
             attn_impl=self.args.qwen_attn_impl,
+            performance_trace=getattr(self.args, "_performance_trace", None),
+            gpu_device=self.args.gpu_device,
         )
         print("[robomme] MemER agent setup finished")
     
@@ -230,9 +238,10 @@ class MemERSubgoalPredictor(SubgoalPredictorBase):
         super().start_episode(epstate, env_runner)
         self.episode_dir = os.path.join(self.save_dir, self.env_name, f"ep{self.episode_id}")
         self.api.start_new_episode(self.episode_dir, epstate.image_buffer[:-1], self.task_goal)
+        self.api.set_episode_context(self.env_name, self.episode_id)
 
     def step(self, epstate: EpisodeState) -> None:
-        self.api.add_execution_frame(epstate.image_buffer[-1])
+        self.api.add_execution_frame(epstate.image_buffer[-1], action_step=epstate.count)
 
     def get_subgoal(
         self,
@@ -240,7 +249,7 @@ class MemERSubgoalPredictor(SubgoalPredictorBase):
         current_subgoal: Optional[str],
         last_subgoal: Optional[str],
     ) -> Tuple[Optional[str], bool]:
-        response = self.api.call()
+        response = self.api.call(action_step=count)
         return response, False
 
     def end_episode(self, epstate: EpisodeState, success_flag: str) -> None:

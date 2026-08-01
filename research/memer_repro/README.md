@@ -35,6 +35,25 @@ archives. GroundSG is a full policy checkpoint and is extracted in full.
 
 ## Verified results
 
+### Frozen minimal-reproduction milestone
+
+The completed reproduction is frozen at source commit
+`bac936bcfbedbc0f1f179e3f2d976e1d68ee9250` by annotated tag
+`robomme-memer-minimal-repro-20260731`. Its protected run directory is:
+
+`/workspace/zhujinxian/outputs/robomme_memer_repro/closed_loop/button_unmask_ep0/button-unmask-ep0-20260731T085615Z`
+
+The shared evidence manifests recorded for that milestone are:
+
+| Manifest | SHA-256 |
+| --- | --- |
+| `resource_manifest.json` | `b4b6f77b5b91f0d3f50ee8975a58122edea2a45bfebb1db6e7e87e4bceb0823b` |
+| `environment_manifest.json` | `99ceea111a1a91323800ac98656553df984613001ea68194898a810f6f074665` |
+| `source_manifest.json` | `d3818140b0c55a1731beab9dfdda326248f2435ddec6c7fffc2f3960d67310a9` |
+
+Those prior artifacts are immutable inputs to this profiling work and must
+not be overwritten or appended to.
+
 The minimal two-H800 closed-loop job completed successfully on 2026-07-31.
 It ran the released evaluation pipeline in this order:
 
@@ -81,6 +100,30 @@ Audit all resources:
 ## GPU task entrypoints
 
 The development shell intentionally has no GPU.
+
+### Current mechanism-diagnosis job
+
+The current profiling stage deliberately remains one task and one episode:
+`ButtonUnmask`, episode 0. It profiles Oracle, ordinary QwenVL, and released
+MemER compatibility behavior, then runs the three MemER read conditions
+(`released_full`, `recent_only`, and seeded `matched_random`) plus fixed-
+trajectory causal replay. Submit the complete two-H800 workflow with:
+
+```bash
+cd /workspace/zhujinxian/repos/robomme_policy_learning && NVIDIA_DRIVER_CAPABILITIES=all OUTPUT_ROOT=/workspace/zhujinxian/outputs/robomme_memer_profile_causal /bin/bash scripts/robomme_memer_profile_causal_full_2xh800.sh
+```
+
+The lower-level runner accepts comma-separated `TASKS`, `EPISODE_IDS`, and
+`METHODS`, and its summaries report task/method episode counts, successes, and
+success percentages. That capability is reserved for the next stage; the
+command above does not silently expand the current diagnostic scope.
+
+The staged interpretation is:
+
+1. one episode: mechanism diagnosis and hypothesis generation (current);
+2. six tasks by three episodes: stable baseline-weakness validation;
+3. ten to twenty episodes on the selected weakness: targeted confirmation;
+4. the complete official benchmark: comparison with a new method.
 
 - Allocate exactly one H800 (80 GB) and run
   `/bin/bash scripts/robomme_memer_offline_smoke_1xh800.sh`.

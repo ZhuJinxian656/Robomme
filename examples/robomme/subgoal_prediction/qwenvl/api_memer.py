@@ -1,12 +1,16 @@
 from __future__ import annotations
 
+from contextlib import nullcontext
 from datetime import UTC
 from datetime import datetime
+import hashlib
 import json
 import os
 from pathlib import Path
+import random
 import re
 import shutil
+import time
 from typing import Any, Literal
 
 import imageio
@@ -18,6 +22,8 @@ os.environ["FPS_MAX_FRAMES"] = "10"
 
 MemERImplementation = Literal["robomme_exact", "author_release"]
 MEMER_IMPLEMENTATIONS = ("robomme_exact", "author_release")
+MemERReadMode = Literal["released_full", "recent_only", "matched_random"]
+MEMER_READ_MODES = ("released_full", "recent_only", "matched_random")
 _BOX_PATTERN = re.compile(r"<\|box_start\|>\((\d+),(\d+)\)<\|box_end\|>")
 _FRAME_PATTERN = re.compile(r"step_(\d+)_image\.png$")
 
@@ -54,13 +60,19 @@ class Qwen3VLModelMemER:
         implementation: MemERImplementation = "robomme_exact",
         fail_on_parse_error: bool = False,
         high_level_log_path: str | None = None,
+        read_mode: MemERReadMode = "released_full",
+        intervention_seed: int = 0,
         attn_impl: str = "flash_attention_2",
+        performance_trace: Any | None = None,
+        gpu_device: str = "",
         engine: Any | None = None,
         infer_request_cls: Any | None = None,
         request_config_cls: Any | None = None,
     ) -> None:
         if implementation not in MEMER_IMPLEMENTATIONS:
             raise ValueError(f"implementation must be one of {MEMER_IMPLEMENTATIONS}, got {implementation!r}")
+        if read_mode not in MEMER_READ_MODES:
+            raise ValueError(f"read_mode must be one of {MEMER_READ_MODES}, got {read_mode!r}")
 
         self.model_name = "memer"
         self.subgoal_type = "grounded_subgoal"
@@ -68,6 +80,12 @@ class Qwen3VLModelMemER:
         self.implementation = implementation
         self.fail_on_parse_error = fail_on_parse_error
         self.high_level_log_path = Path(high_level_log_path).expanduser().resolve() if high_level_log_path else None
+        self.read_mode = read_mode
+        self.intervention_seed = intervention_seed
+        self.attn_impl = attn_impl
+        self.performance_trace = performance_trace
+        self.gpu_device = gpu_device
+        self._initialize_runtime_state()
         self.system_prompt = (
             "You are a robot program that predicts actions. The current input images "
             "from the front-view camera shows the most recent actions the robot has "
@@ -92,11 +110,20 @@ class Qwen3VLModelMemER:
                 ) from exc
 
             print(f"Loading Qwen3-VL-4B-Instruct model Adapter from {adapter_path}")
-            engine = PtEngine(
-                model_id_or_path=base_model_path,
-                adapters=[adapter_path],
-                attn_impl=attn_impl,
+            load_span = (
+                performance_trace.span(
+                    "startup.qwen_model_load",
+                    metadata={"model_type": "memer", "attention_implementation": attn_impl},
+                )
+                if performance_trace is not None
+                else nullcontext()
             )
+            with load_span:
+                engine = PtEngine(
+                    model_id_or_path=base_model_path,
+                    adapters=[adapter_path],
+                    attn_impl=attn_impl,
+                )
             infer_request_cls = InferRequest
             request_config_cls = RequestConfig
 
@@ -111,6 +138,10 @@ class Qwen3VLModelMemER:
         implementation: MemERImplementation = "robomme_exact",
         fail_on_parse_error: bool = False,
         high_level_log_path: str | None = None,
+        read_mode: MemERReadMode = "released_full",
+        intervention_seed: int = 0,
+        performance_trace: Any | None = None,
+        gpu_device: str = "",
     ) -> Qwen3VLModelMemER:
         """Build the memory state machine without importing or loading Swift."""
         instance = cls.__new__(cls)
@@ -120,6 +151,12 @@ class Qwen3VLModelMemER:
         instance.implementation = implementation
         instance.fail_on_parse_error = fail_on_parse_error
         instance.high_level_log_path = Path(high_level_log_path).expanduser().resolve() if high_level_log_path else None
+        instance.read_mode = read_mode
+        instance.intervention_seed = intervention_seed
+        instance.attn_impl = "unit_test"
+        instance.performance_trace = performance_trace
+        instance.gpu_device = gpu_device
+        instance._initialize_runtime_state()
         instance.system_prompt = (
             "You are a robot program that predicts actions. Return a JSON with current_subtask and keyframe_positions."
         )
@@ -138,6 +175,27 @@ class Qwen3VLModelMemER:
         instance.last_response = None
         instance.last_request_audit = {}
         return instance
+
+    def _initialize_runtime_state(self) -> None:
+        self.task_name: str | None = None
+        self.episode_id: int | None = None
+        self.current_action_step: int | None = None
+        self.candidate_write_events: list[dict[str, Any]] = []
+        self.last_candidate_write_events: list[dict[str, Any]] = []
+        self.last_intervention_audit: dict[str, Any] = {}
+        self._last_cluster_mapping: dict[int, int] = {}
+        self._pending_image_write_sec = 0.0
+        self._pending_image_write_count = 0
+        self._last_request_construction_sec = 0.0
+
+    @property
+    def released_key_frame_paths(self) -> dict[int, str]:
+        """The clustered released bank retained for compatibility."""
+        return self.key_frame_paths
+
+    def set_episode_context(self, task: str, episode_id: int) -> None:
+        self.task_name = task
+        self.episode_id = episode_id
 
     def _parse_box_patterns(
         self,
@@ -216,17 +274,25 @@ class Qwen3VLModelMemER:
         self.task_goal = task_goal
         self.subgoals: list[str] = []
         self.key_frame_paths: dict[int, str] = {}
+        self.candidate_write_events = []
+        self.last_candidate_write_events = []
         self.execution_frame_paths: list[str] = []
         self.current_execution_frame_paths: list[str] = []
         self.high_level_call_index = 0
         self.last_response: str | None = None
         self.last_request_audit: dict[str, Any] = {}
+        self.last_intervention_audit = {}
+        self._last_cluster_mapping = {}
+        self._pending_image_write_sec = 0.0
+        self._pending_image_write_count = 0
+        self._last_request_construction_sec = 0.0
 
     def merge_key_frame_paths(self, dist: int = 8) -> list[int]:
         key_frame_ids = list(self.key_frame_paths.keys())
         nums = sorted(key_frame_ids)
 
         if not nums and self.implementation == "robomme_exact":
+            self._last_cluster_mapping = {}
             return []
 
         groups: list[list[int]] = []
@@ -240,6 +306,9 @@ class Qwen3VLModelMemER:
         groups.append(cur)
 
         medians = [group[len(group) // 2] for group in groups]
+        self._last_cluster_mapping = {
+            value: median for group, median in zip(groups, medians) for value in group
+        }
         self.key_frame_paths = {median: self.key_frame_paths[median] for median in medians}
         print("merged:", key_frame_ids, "->", medians)
         return medians
@@ -265,42 +334,61 @@ class Qwen3VLModelMemER:
         candidate_indices: list[int] = []
         accepted_positions: list[int] = []
         invalid_positions: list[Any] = []
+        candidate_records: list[tuple[int, int, str]] = []
 
         if self.implementation == "author_release":
             for key_id in keyframe_positions:
                 path_str = self.current_execution_frame_paths[key_id - 1]
                 absolute_index = _frame_index(path_str)
+                candidate_records.append((key_id, absolute_index, path_str))
                 self.key_frame_paths[absolute_index] = path_str
                 accepted_positions.append(key_id)
                 candidate_indices.append(absolute_index)
             medians = self.merge_key_frame_paths()
         else:
             recent_count = len(self.current_execution_frame_paths)
-            candidates: list[tuple[int, int, str]] = []
             for key_id in keyframe_positions:
                 if isinstance(key_id, bool) or not isinstance(key_id, int) or key_id < 1 or key_id > recent_count:
                     invalid_positions.append(key_id)
                     continue
                 path_str = self.current_execution_frame_paths[key_id - 1]
                 absolute_index = _frame_index(path_str)
-                candidates.append((key_id, absolute_index, path_str))
+                candidate_records.append((key_id, absolute_index, path_str))
 
             if invalid_positions and self.fail_on_parse_error:
                 raise MemERParseError(
                     f"out-of-range or non-integer keyframe positions: {invalid_positions}; recent_count={recent_count}"
                 )
 
-            for key_id, absolute_index, path_str in candidates:
+            for key_id, absolute_index, path_str in candidate_records:
                 self.key_frame_paths[absolute_index] = path_str
                 accepted_positions.append(key_id)
                 candidate_indices.append(absolute_index)
             medians = self.merge_key_frame_paths()
+
+        write_events = []
+        for key_id, absolute_index, path_str in candidate_records:
+            event = {
+                "writer_high_level_call_index": self.high_level_call_index,
+                "relative_keyframe_position": key_id,
+                "absolute_frame_index": absolute_index,
+                "path": path_str,
+                "task": self.task_name,
+                "episode_id": self.episode_id,
+                "action_timestep": self.current_action_step,
+                "predicted_subgoal_at_write": current_subtask,
+                "cluster_representative_after_update": self._last_cluster_mapping.get(absolute_index),
+            }
+            write_events.append(event)
+            self.candidate_write_events.append(event)
+        self.last_candidate_write_events = write_events
 
         return current_subtask, {
             "keyframe_positions": keyframe_positions,
             "accepted_keyframe_positions": accepted_positions,
             "invalid_keyframe_positions": invalid_positions,
             "candidate_indices": candidate_indices,
+            "raw_candidate_writes": write_events,
             "selected_median_indices": medians,
         }
 
@@ -309,13 +397,37 @@ class Qwen3VLModelMemER:
             return "[]"
         return "[" + ", ".join("<image>" for _ in image_paths) + "]"
 
-    def add_execution_frame(self, image_query: np.ndarray) -> None:
+    def add_execution_frame(
+        self,
+        image_query: np.ndarray,
+        *,
+        action_step: int | None = None,
+    ) -> None:
+        if action_step is not None:
+            self.current_action_step = action_step
         image_path = os.path.join(
             self.save_dir,
             f"step_{len(self.execution_frame_paths)}_image.png",
         )
-        imageio.imwrite(image_path, image_query)
-        self.execution_frame_paths.append(image_path)
+        trace_context = (
+            self.performance_trace.span(
+                "episode.mem_execution_frame_write",
+                action_step=self.current_action_step,
+                high_level_call_index=self.high_level_call_index,
+                metadata={"frame_index": len(self.execution_frame_paths)},
+            )
+            if self.performance_trace is not None
+            else nullcontext(None)
+        )
+        start_perf_ns = time.perf_counter_ns()
+        with trace_context as active_span:
+            imageio.imwrite(image_path, image_query)
+            self.execution_frame_paths.append(image_path)
+            if active_span is not None:
+                active_span.metadata["bytes"] = Path(image_path).stat().st_size
+        duration_sec = (time.perf_counter_ns() - start_perf_ns) / 1_000_000_000
+        self._pending_image_write_sec += duration_sec
+        self._pending_image_write_count += 1
 
     def _get_current_execution_frame_paths(self) -> list[str]:
         if self.implementation == "author_release":
@@ -333,21 +445,80 @@ class Qwen3VLModelMemER:
         indices = list(range(len(self.execution_frame_paths) - 1, -1, -2))[:8]
         return [self.execution_frame_paths[index] for index in reversed(indices)]
 
+    def _select_visible_memory_paths(self) -> list[str]:
+        released_paths = list(self.key_frame_paths.values())
+        released_indices = [_frame_index(path) for path in released_paths]
+        requested_count = 0 if self.read_mode == "recent_only" else len(released_paths)
+        eligible_pool: list[tuple[int, str]] = []
+        preferred_pool: list[tuple[int, str]] = []
+        replacement_used = False
+
+        if self.read_mode == "released_full":
+            visible_paths = released_paths
+        elif self.read_mode == "recent_only":
+            visible_paths = []
+        else:
+            recent_indices = {_frame_index(path) for path in self.current_execution_frame_paths}
+            released_set = set(released_indices)
+            eligible_pool = [
+                (_frame_index(path), path)
+                for path in self.execution_frame_paths
+                if _frame_index(path) not in recent_indices
+            ]
+            preferred_pool = [item for item in eligible_pool if item[0] not in released_set]
+            if requested_count and not eligible_pool:
+                raise MemERParseError(
+                    "matched_random requested historical images but no eligible earlier frame exists"
+                )
+            seed_material = (
+                f"{self.intervention_seed}:{self.task_name}:{self.episode_id}:"
+                f"{self.high_level_call_index}"
+            ).encode("utf-8")
+            derived_seed = int.from_bytes(hashlib.sha256(seed_material).digest()[:8], "big")
+            generator = random.Random(derived_seed)
+            if len(preferred_pool) >= requested_count:
+                selected = generator.sample(preferred_pool, requested_count)
+            elif len(eligible_pool) >= requested_count:
+                remaining = [item for item in eligible_pool if item not in preferred_pool]
+                selected = list(preferred_pool)
+                selected.extend(generator.sample(remaining, requested_count - len(selected)))
+                generator.shuffle(selected)
+            else:
+                replacement_used = requested_count > len(eligible_pool)
+                selected = list(eligible_pool)
+                while len(selected) < requested_count:
+                    selected.append(generator.choice(eligible_pool))
+                generator.shuffle(selected)
+            visible_paths = [path for _, path in selected]
+
+        self.last_intervention_audit = {
+            "intervention_mode": self.read_mode,
+            "released_selected_memory_indices": released_indices,
+            "visible_memory_indices": [_frame_index(path) for path in visible_paths],
+            "requested_visible_memory_count": requested_count,
+            "actual_visible_memory_count": len(visible_paths),
+            "random_eligible_pool": [index for index, _ in eligible_pool],
+            "random_preferred_pool": [index for index, _ in preferred_pool],
+            "replacement_used": replacement_used,
+            "intervention_seed": self.intervention_seed,
+        }
+        return visible_paths
+
     def build_infer_request_dict(self) -> dict[str, Any]:
         video_prefix = "The task has a video input for initial setup: <video>\n" if self.video_path else ""
         self.current_execution_frame_paths = self._get_current_execution_frame_paths()
-        key_frame_paths = list(self.key_frame_paths.values())
+        visible_memory_paths = self._select_visible_memory_paths()
 
         user_prompt = (
             f"{video_prefix}The task goal is: {self.task_goal}\n"
             "Here are the selected frames from the entirety of the full execution "
             "that are of particular importance:"
-            f"{self._wrap_images(key_frame_paths)}\n"
+            f"{self._wrap_images(visible_memory_paths)}\n"
             "Here is current input image list from the front-view camera: "
             f"{self._wrap_images(self.current_execution_frame_paths)}\n\n"
             "What subtask should the robot execute and what is the keyframe position?"
         )
-        all_image_paths = key_frame_paths + self.current_execution_frame_paths
+        all_image_paths = visible_memory_paths + self.current_execution_frame_paths
 
         request_dict: dict[str, Any] = {
             "messages": [
@@ -362,24 +533,50 @@ class Qwen3VLModelMemER:
         self.last_request_audit = {
             "image_count": len(all_image_paths),
             "image_order": list(all_image_paths),
-            "keyframe_count": len(key_frame_paths),
-            "keyframe_indices": [_frame_index(path) for path in key_frame_paths],
+            "keyframe_count": len(visible_memory_paths),
+            "keyframe_indices": [_frame_index(path) for path in visible_memory_paths],
             "recent_count": len(self.current_execution_frame_paths),
             "recent_indices": [_frame_index(path) for path in self.current_execution_frame_paths],
         }
         return request_dict
 
     def prepare_infer_request(self) -> Any:
-        request_dict = self.build_infer_request_dict()
-        print(json.dumps(request_dict, sort_keys=True))
+        trace_context = (
+            self.performance_trace.span(
+                "episode.qwen_request_build",
+                action_step=self.current_action_step,
+                high_level_call_index=self.high_level_call_index,
+                metadata={"model_type": "memer"},
+            )
+            if self.performance_trace is not None
+            else nullcontext(None)
+        )
+        start_perf_ns = time.perf_counter_ns()
+        with trace_context as active_span:
+            request_dict = self.build_infer_request_dict()
+            print(json.dumps(request_dict, sort_keys=True))
 
-        with open(self.save_json_path, "a", encoding="utf-8") as handle:
-            json.dump(request_dict, handle)
-            handle.write("\n")
+            with open(self.save_json_path, "a", encoding="utf-8") as handle:
+                json.dump(request_dict, handle)
+                handle.write("\n")
 
-        if self.infer_request_cls is None:
-            return request_dict
-        return self.infer_request_cls(**request_dict)
+            infer_request = (
+                request_dict
+                if self.infer_request_cls is None
+                else self.infer_request_cls(**request_dict)
+            )
+            if active_span is not None:
+                active_span.metadata.update(
+                    {
+                        "memory_image_count": self.last_request_audit["keyframe_count"],
+                        "recent_image_count": self.last_request_audit["recent_count"],
+                        "total_image_count": self.last_request_audit["image_count"],
+                    }
+                )
+        self._last_request_construction_sec = (
+            time.perf_counter_ns() - start_perf_ns
+        ) / 1_000_000_000
+        return infer_request
 
     def _append_high_level_log(self, record: dict[str, Any]) -> None:
         if self.high_level_log_path is None:
@@ -394,8 +591,11 @@ class Qwen3VLModelMemER:
         response: str,
         *,
         request_audit: dict[str, Any] | None = None,
+        inference_metadata: dict[str, Any] | None = None,
     ) -> str:
         """Parse one response, update memory, and record the full transition."""
+        parse_start_perf_ns = time.perf_counter_ns()
+        inference_metadata = dict(inference_metadata or {})
         memory_before = self._memory_snapshot()
         subgoal_before = self.subgoals[-1] if self.subgoals else None
         parsed_json: Any = None
@@ -405,6 +605,7 @@ class Qwen3VLModelMemER:
             "accepted_keyframe_positions": [],
             "invalid_keyframe_positions": [],
             "candidate_indices": [],
+            "raw_candidate_writes": [],
             "selected_median_indices": list(self.key_frame_paths),
         }
         fallback_used = False
@@ -423,6 +624,9 @@ class Qwen3VLModelMemER:
             if self.implementation == "author_release":
                 returned_subgoal = self.subgoals[-1]
             elif self.fail_on_parse_error or not self.subgoals:
+                inference_metadata["response_parsing_sec"] = (
+                    time.perf_counter_ns() - parse_start_perf_ns
+                ) / 1_000_000_000
                 record = self._high_level_record(
                     response=response,
                     parsed_json=parsed_json,
@@ -433,6 +637,7 @@ class Qwen3VLModelMemER:
                     subgoal_before=subgoal_before,
                     returned_subgoal=None,
                     fallback_used=False,
+                    inference_metadata=inference_metadata,
                 )
                 self._append_high_level_log(record)
                 self.high_level_call_index += 1
@@ -441,6 +646,9 @@ class Qwen3VLModelMemER:
                 returned_subgoal = self.subgoals[-1]
                 fallback_used = True
 
+        inference_metadata["response_parsing_sec"] = (
+            time.perf_counter_ns() - parse_start_perf_ns
+        ) / 1_000_000_000
         record = self._high_level_record(
             response=response,
             parsed_json=parsed_json,
@@ -451,6 +659,7 @@ class Qwen3VLModelMemER:
             subgoal_before=subgoal_before,
             returned_subgoal=returned_subgoal,
             fallback_used=fallback_used,
+            inference_metadata=inference_metadata,
         )
         self._append_high_level_log(record)
         self.high_level_call_index += 1
@@ -469,52 +678,146 @@ class Qwen3VLModelMemER:
         subgoal_before: str | None,
         returned_subgoal: str | None,
         fallback_used: bool,
+        inference_metadata: dict[str, Any],
     ) -> dict[str, Any]:
+        prompt_audit = request_audit or dict(self.last_request_audit)
+        intervention = dict(self.last_intervention_audit)
+        if fallback_used:
+            parse_status = "fallback"
+        elif parse_error:
+            parse_status = "error_or_ignored_invalid"
+        else:
+            parse_status = "success"
         return {
-            "schema_version": 1,
+            "schema_version": 2,
             "timestamp_utc": _utc_now(),
             "implementation": self.implementation,
+            "model_type": "memer",
+            "qwen_inference_executed": inference_metadata.get("qwen_inference_executed", False),
+            "reused_last_response": False,
             "call_index": self.high_level_call_index,
+            "high_level_call_index": self.high_level_call_index,
+            "action_timestep": self.current_action_step,
+            "task": self.task_name,
+            "episode_id": self.episode_id,
             "episode_dir": self.save_dir,
             "task_goal": self.task_goal,
+            "gpu_device": self.gpu_device,
+            "attention_implementation": self.attn_impl,
+            "request_construction_sec": inference_metadata.get("request_construction_sec"),
+            "image_writing_sec": inference_metadata.get("image_writing_sec"),
+            "image_writing_count": inference_metadata.get("image_writing_count"),
+            "engine_infer_sec": inference_metadata.get("engine_infer_sec"),
+            "response_parsing_sec": inference_metadata.get("response_parsing_sec"),
+            "raw_response_character_count": len(response),
+            "raw_response_token_count": inference_metadata.get("raw_response_token_count"),
             "raw_response": response,
             "parsed_json": parsed_json,
             "parse_error": parse_error,
+            "parse_status": parse_status,
             "fallback_used": fallback_used,
             "returned_subgoal": returned_subgoal,
-            "prompt": request_audit or dict(self.last_request_audit),
+            "prompt": prompt_audit,
+            "memory_image_count": prompt_audit.get("keyframe_count", 0),
+            "recent_image_count": prompt_audit.get("recent_count", 0),
+            "total_image_count": prompt_audit.get("image_count", 0),
+            "image_indices_in_prompt_order": [
+                _frame_index(path) for path in prompt_audit.get("image_order", [])
+            ],
             "candidate_relative_positions": update_audit["accepted_keyframe_positions"],
             "candidate_indices": update_audit["candidate_indices"],
+            "raw_candidate_writes": update_audit.get("raw_candidate_writes", []),
             "invalid_keyframe_positions": update_audit["invalid_keyframe_positions"],
             "selected_median_indices": update_audit["selected_median_indices"],
             "memory_before": memory_before,
             "memory_after": self._memory_snapshot(),
+            "released_clustered_keyframe_bank": self._memory_snapshot(),
+            "visible_memory_indices": intervention.get("visible_memory_indices", []),
+            "recent_frame_indices": prompt_audit.get("recent_indices", []),
+            "intervention_mode": self.read_mode,
+            "intervention": intervention,
             "subgoal_before": subgoal_before,
             "subgoal_after": returned_subgoal,
         }
 
-    def call(self) -> str:
+    @staticmethod
+    def _response_token_count(response_item: Any, raw_response: str) -> int:
+        usage = getattr(response_item, "usage", None)
+        if isinstance(usage, dict):
+            value = usage.get("completion_tokens")
+        else:
+            value = getattr(usage, "completion_tokens", None)
+        return int(value) if isinstance(value, int) else len(raw_response.split())
+
+    def call(self, *, action_step: int | None = None) -> str:
+        if action_step is not None:
+            self.current_action_step = action_step
         if self.engine is None:
             raise RuntimeError("MemER engine is not loaded")
         infer_request = self.prepare_infer_request()
         if self.request_config_cls is None:
             raise RuntimeError("MemER request config class is unavailable")
 
-        response = self.engine.infer(
-            [infer_request],
-            request_config=self.request_config_cls(
-                max_tokens=128,
-                temperature=0,
-            ),
+        infer_trace = (
+            self.performance_trace.span(
+                "episode.qwen_infer",
+                action_step=self.current_action_step,
+                high_level_call_index=self.high_level_call_index,
+                metadata={
+                    "model_type": "memer",
+                    "memory_image_count": self.last_request_audit["keyframe_count"],
+                    "recent_image_count": self.last_request_audit["recent_count"],
+                    "total_image_count": self.last_request_audit["image_count"],
+                },
+            )
+            if self.performance_trace is not None
+            else nullcontext(None)
         )
-        raw_response = response[0].choices[0].message.content
+        infer_start_perf_ns = time.perf_counter_ns()
+        with infer_trace:
+            response = self.engine.infer(
+                [infer_request],
+                request_config=self.request_config_cls(
+                    max_tokens=128,
+                    temperature=0,
+                ),
+            )
+        engine_infer_sec = (
+            time.perf_counter_ns() - infer_start_perf_ns
+        ) / 1_000_000_000
+        response_item = response[0]
+        raw_response = response_item.choices[0].message.content
         print("Response: ", raw_response)
 
         with open(self.save_json_path, "a", encoding="utf-8") as handle:
             json.dump({"response": raw_response}, handle)
             handle.write("\n")
 
-        return self.process_response(
-            raw_response,
-            request_audit=dict(self.last_request_audit),
+        inference_metadata = {
+            "qwen_inference_executed": True,
+            "request_construction_sec": self._last_request_construction_sec,
+            "image_writing_sec": self._pending_image_write_sec,
+            "image_writing_count": self._pending_image_write_count,
+            "engine_infer_sec": engine_infer_sec,
+            "raw_response_token_count": self._response_token_count(response_item, raw_response),
+        }
+        parse_trace = (
+            self.performance_trace.span(
+                "episode.qwen_parse_and_memory_update",
+                action_step=self.current_action_step,
+                high_level_call_index=self.high_level_call_index,
+                metadata={"model_type": "memer"},
+            )
+            if self.performance_trace is not None
+            else nullcontext(None)
         )
+        try:
+            with parse_trace:
+                return self.process_response(
+                    raw_response,
+                    request_audit=dict(self.last_request_audit),
+                    inference_metadata=inference_metadata,
+                )
+        finally:
+            self._pending_image_write_sec = 0.0
+            self._pending_image_write_count = 0

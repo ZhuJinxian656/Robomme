@@ -30,6 +30,7 @@ def start_manifest(
     source_commit: str,
     required_gpus: int,
     entrypoint: str,
+    metadata: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     path = run_dir / "run_manifest.json"
     if path.exists():
@@ -48,11 +49,22 @@ def start_manifest(
         "training_performed": False,
         "benchmark_reproduced": False,
     }
+    manifest.update(metadata or {})
+    manifest["training_performed"] = False
+    manifest["benchmark_reproduced"] = False
+    manifest["source_commit"] = source_commit
     write_json(path, manifest)
     return manifest
 
 
-def finish_manifest(run_dir: Path, *, requested_status: str, exit_code: int) -> dict[str, Any]:
+def finish_manifest(
+    run_dir: Path,
+    *,
+    requested_status: str,
+    exit_code: int,
+    episode_log: Path | None = None,
+    metadata: dict[str, Any] | None = None,
+) -> dict[str, Any]:
     path = run_dir / "run_manifest.json"
     manifest = json.loads(path.read_text())
     if manifest.get("status") != "running":
@@ -67,6 +79,30 @@ def finish_manifest(run_dir: Path, *, requested_status: str, exit_code: int) -> 
             "completed_at_utc": utc_now(),
         }
     )
+    if episode_log is not None and episode_log.is_file():
+        records = [
+            json.loads(line)
+            for line in episode_log.read_text(encoding="utf-8").splitlines()
+            if line.strip()
+        ]
+        if len(records) != 1:
+            raise ValueError(
+                f"expected one episode diagnostic in {episode_log}, found {len(records)}"
+            )
+        diagnostic = records[0]
+        manifest.update(
+            {
+                "actual_action_count": diagnostic.get("actual_action_count"),
+                "wall_clock_duration_sec": diagnostic.get("wall_clock_duration_sec"),
+                "episode_status": diagnostic.get("status"),
+                "effective_action_limit": diagnostic.get("effective_action_limit"),
+                "requested_max_steps": diagnostic.get("requested_max_steps"),
+                "step_budget_semantics": diagnostic.get("step_budget_semantics"),
+            }
+        )
+    manifest.update(metadata or {})
+    manifest["training_performed"] = False
+    manifest["benchmark_reproduced"] = False
     write_json(path, manifest)
     return manifest
 
@@ -80,10 +116,13 @@ def parse_args() -> argparse.Namespace:
     start.add_argument("--source-commit", required=True)
     start.add_argument("--required-gpus", type=int, required=True)
     start.add_argument("--entrypoint", required=True)
+    start.add_argument("--metadata-json", default="{}")
     finish = subparsers.add_parser("finish")
     finish.add_argument("--run-dir", type=Path, required=True)
     finish.add_argument("--status", choices=("success", "failed"), required=True)
     finish.add_argument("--exit-code", type=int, required=True)
+    finish.add_argument("--episode-log", type=Path)
+    finish.add_argument("--metadata-json", default="{}")
     return parser.parse_args()
 
 
@@ -92,18 +131,27 @@ def main() -> int:
     if args.command == "start":
         if args.required_gpus < 1:
             raise ValueError("required_gpus must be positive")
+        metadata = json.loads(args.metadata_json)
+        if not isinstance(metadata, dict):
+            raise ValueError("metadata-json must decode to an object")
         manifest = start_manifest(
             args.run_dir,
             stage=args.stage,
             source_commit=args.source_commit,
             required_gpus=args.required_gpus,
             entrypoint=args.entrypoint,
+            metadata=metadata,
         )
     else:
+        metadata = json.loads(args.metadata_json)
+        if not isinstance(metadata, dict):
+            raise ValueError("metadata-json must decode to an object")
         manifest = finish_manifest(
             args.run_dir,
             requested_status=args.status,
             exit_code=args.exit_code,
+            episode_log=args.episode_log,
+            metadata=metadata,
         )
     print(json.dumps({"manifest": str(args.run_dir / "run_manifest.json"), "status": manifest["status"]}))
     return 0

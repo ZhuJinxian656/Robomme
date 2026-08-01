@@ -282,3 +282,96 @@ def test_add_execution_frame_writes_numbered_png(tmp_path: Path) -> None:
         "step_1_image.png",
     ]
     assert all(Path(path).is_file() for path in model.execution_frame_paths)
+
+
+def test_recent_only_changes_only_visible_historical_images() -> None:
+    full = exact_model(read_mode="released_full")
+    recent_only = exact_model(read_mode="recent_only")
+    for model in (full, recent_only):
+        model.video_path = None
+        model.key_frame_paths = {2: frame_path(2), 20: frame_path(20)}
+        model.execution_frame_paths = [frame_path(index) for index in range(5)]
+
+    full_request = full.build_infer_request_dict()
+    recent_request = recent_only.build_infer_request_dict()
+
+    assert full_request["messages"][0] == recent_request["messages"][0]
+    assert full_request["images"][-3:] == recent_request["images"]
+    assert recent_only.key_frame_paths == full.key_frame_paths
+    assert recent_only.last_intervention_audit["released_selected_memory_indices"] == [2, 20]
+    assert recent_only.last_intervention_audit["visible_memory_indices"] == []
+    assert recent_only.last_intervention_audit["requested_visible_memory_count"] == 0
+
+
+def test_recent_only_keeps_candidate_write_and_clustering_active() -> None:
+    model = exact_model(read_mode="recent_only")
+    model.current_execution_frame_paths = [frame_path(index) for index in (4, 6, 8)]
+    model.set_episode_context("ButtonUnmask", 0)
+    model.current_action_step = 16
+
+    model.process_response(
+        '{"current_subtask": "press", "keyframe_positions": [2]}',
+        request_audit={
+            "image_count": 3,
+            "image_order": list(model.current_execution_frame_paths),
+            "keyframe_count": 0,
+            "keyframe_indices": [],
+            "recent_count": 3,
+            "recent_indices": [4, 6, 8],
+        },
+    )
+
+    assert model.key_frame_paths == {6: frame_path(6)}
+    assert model.candidate_write_events[0]["absolute_frame_index"] == 6
+    assert model.candidate_write_events[0]["cluster_representative_after_update"] == 6
+    assert model.candidate_write_events[0]["writer_high_level_call_index"] == 0
+    assert model.candidate_write_events[0]["action_timestep"] == 16
+
+
+def test_matched_random_is_deterministic_and_preserves_memory_count() -> None:
+    requests = []
+    audits = []
+    for _ in range(2):
+        model = exact_model(read_mode="matched_random", intervention_seed=31)
+        model.video_path = None
+        model.set_episode_context("ButtonUnmask", 0)
+        model.key_frame_paths = {2: frame_path(2), 20: frame_path(20)}
+        model.execution_frame_paths = [frame_path(index) for index in range(30)]
+        requests.append(model.build_infer_request_dict())
+        audits.append(model.last_intervention_audit)
+
+    assert requests[0]["images"] == requests[1]["images"]
+    assert audits[0] == audits[1]
+    assert audits[0]["actual_visible_memory_count"] == 2
+    assert audits[0]["requested_visible_memory_count"] == 2
+    assert not set(audits[0]["visible_memory_indices"]) & set(
+        audits[0]["released_selected_memory_indices"]
+    )
+    assert audits[0]["replacement_used"] is False
+
+
+def test_matched_random_logs_replacement_when_pool_is_too_small() -> None:
+    model = exact_model(read_mode="matched_random", intervention_seed=7)
+    model.video_path = None
+    model.set_episode_context("ButtonUnmask", 0)
+    model.key_frame_paths = {
+        index: frame_path(index) for index in (10, 20, 30, 40)
+    }
+    model.execution_frame_paths = [frame_path(index) for index in range(3)]
+
+    request = model.build_infer_request_dict()
+
+    assert model.last_intervention_audit["random_eligible_pool"] == [1]
+    assert model.last_intervention_audit["replacement_used"] is True
+    assert model.last_intervention_audit["visible_memory_indices"] == [1, 1, 1, 1]
+    assert len(request["images"]) == 6
+
+
+def test_matched_random_fails_if_nonzero_count_has_no_eligible_frame() -> None:
+    model = exact_model(read_mode="matched_random")
+    model.video_path = None
+    model.key_frame_paths = {0: frame_path(0)}
+    model.execution_frame_paths = [frame_path(0)]
+
+    with pytest.raises(MemERParseError, match="no eligible earlier frame"):
+        model.build_infer_request_dict()

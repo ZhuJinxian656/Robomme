@@ -17,6 +17,7 @@ assert SPEC.loader is not None
 MODULE = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(MODULE)
 resolve_episode_ids = MODULE.resolve_episode_ids
+effective_action_limit = MODULE.effective_action_limit
 
 
 @dataclass
@@ -56,3 +57,17 @@ def test_invalid_controls_fail_explicitly(args: Args, match: str) -> None:
 def test_negative_episode_count_fails_explicitly() -> None:
     with pytest.raises(ValueError, match="non-negative"):
         resolve_episode_ids(-1, Args())
+
+
+def test_released_step_budget_256_has_effective_limit_257() -> None:
+    assert effective_action_limit(256, "released") == 257
+
+
+def test_strict_step_budget_256_has_effective_limit_256() -> None:
+    assert effective_action_limit(256, "strict") == 256
+
+
+@pytest.mark.parametrize(("max_steps", "semantics"), [(0, "released"), (256, "other")])
+def test_invalid_step_budget_controls_fail(max_steps: int, semantics: str) -> None:
+    with pytest.raises(ValueError):
+        effective_action_limit(max_steps, semantics)

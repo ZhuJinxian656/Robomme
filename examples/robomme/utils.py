@@ -66,6 +66,14 @@ def check_args(args):
         raise ValueError(
             "memer_implementation must be robomme_exact or author_release"
         )
+    if args.memer_read_mode not in ("released_full", "recent_only", "matched_random"):
+        raise ValueError(
+            "memer_read_mode must be released_full, recent_only, or matched_random"
+        )
+    if args.step_budget_semantics not in ("released", "strict"):
+        raise ValueError("step_budget_semantics must be released or strict")
+    if isinstance(args.max_steps, bool) or args.max_steps < 1:
+        raise ValueError("max_steps must be a positive integer")
     if args.use_memer:
         args.subgoal_type = "grounded_subgoal"
 
