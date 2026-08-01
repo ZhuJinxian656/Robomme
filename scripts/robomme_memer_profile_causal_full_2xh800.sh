@@ -43,14 +43,14 @@ trap cleanup EXIT
 [[ ! -e "$REPLAY_DIR" ]] || { printf 'existing output: %s\n' "$REPLAY_DIR" >&2; exit 1; }
 mkdir -p "$OUTPUT_ROOT"
 
-METHODS=oracle,qwenvl,memer \
+/usr/bin/env METHODS=oracle,qwenvl,memer \
 TASKS=ButtonUnmask EPISODE_IDS=0 SEED="$SEED" MAX_STEPS=256 \
 STEP_BUDGET_SEMANTICS=released MEMER_READ_MODE=released_full \
 MEMER_INTERVENTION_SEED="$MEMER_INTERVENTION_SEED" \
 RUN_NAME=compatibility_profile OUTPUT_ROOT="$OUTPUT_ROOT" \
 /bin/bash "$RUNNER"
 
-METHODS=memer TASKS=ButtonUnmask EPISODE_IDS=0 SEED="$SEED" MAX_STEPS=512 \
+/usr/bin/env METHODS=memer TASKS=ButtonUnmask EPISODE_IDS=0 SEED="$SEED" MAX_STEPS=512 \
 STEP_BUDGET_SEMANTICS=strict \
 MEMER_READ_MODE=released_full,recent_only,matched_random \
 MEMER_INTERVENTION_SEED="$MEMER_INTERVENTION_SEED" \

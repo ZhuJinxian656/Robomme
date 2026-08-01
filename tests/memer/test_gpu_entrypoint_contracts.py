@@ -98,10 +98,12 @@ def test_full_profile_entrypoint_keeps_goal_to_button_unmask_episode_zero() -> N
     script = FULL_PROFILE.read_text()
 
     assert "METHODS=oracle,qwenvl,memer" in script
+    assert "/usr/bin/env METHODS=oracle,qwenvl,memer" in script
     assert "TASKS=ButtonUnmask EPISODE_IDS=0" in script
     assert "MAX_STEPS=256" in script
     assert "STEP_BUDGET_SEMANTICS=released MEMER_READ_MODE=released_full" in script
     assert "METHODS=memer TASKS=ButtonUnmask EPISODE_IDS=0" in script
+    assert "/usr/bin/env METHODS=memer TASKS=ButtonUnmask EPISODE_IDS=0" in script
     assert "MAX_STEPS=512" in script
     assert "STEP_BUDGET_SEMANTICS=strict" in script
     assert "MEMER_READ_MODE=released_full,recent_only,matched_random" in script
