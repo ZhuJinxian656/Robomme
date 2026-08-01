@@ -10,7 +10,13 @@ import math
 from pathlib import Path
 import re
 import shutil
+import sys
 from typing import Any
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
+if str(REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(REPO_ROOT))
+from research.memer_repro.completion_audit import build_completion_audit  # noqa: E402
 
 
 def load(path: Path) -> dict[str, Any]:
@@ -331,28 +337,14 @@ The next evidence stage is 6 tasks × 3 episodes; it was projected but not launc
 `training_performed=false`; `benchmark_reproduced=false`.
 """
     (root / "README.md").write_text(readme, encoding="utf-8")
-    required = list(copies.values()) + [
-        reports / "performance_assessment.md", reports / "causal_assessment.md",
-        reports / "next_experiment_decision.md", root / "README.md",
-    ]
-    manifests = sorted(root.rglob("run_manifest.json"))
-    successful_manifests = [path for path in manifests if load(path).get("status") == "success"]
-    audit = {
-        "schema_version": 1,
-        "training_performed": False,
-        "benchmark_reproduced": False,
-        "scope": "single-task/single-episode causal diagnostic",
-        "required_files": {str(path): path.is_file() for path in required},
-        "run_manifests": [str(path) for path in manifests],
-        "successful_run_manifest_count": len(successful_manifests),
-        "all_discovered_runs_successful": len(successful_manifests) == len(manifests) and bool(manifests),
-        "future_six_by_three_pilot_launched": False,
-    }
-    audit["artifacts_complete"] = all(audit["required_files"].values())
+    audit = build_completion_audit(root, REPO_ROOT)
     (root / "completion_audit.json").write_text(
         json.dumps(audit, indent=2, sort_keys=True) + "\n", encoding="utf-8"
     )
-    print(json.dumps({"reports": str(reports), "artifacts_complete": audit["artifacts_complete"]}))
+    print(json.dumps({"reports": str(reports),
+                      "acceptance_passed": audit["acceptance_passed"]}))
+    if not audit["acceptance_passed"]:
+        raise RuntimeError("strict completion audit failed; inspect completion_audit.json")
     return 0
 
 

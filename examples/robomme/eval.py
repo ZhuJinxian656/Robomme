@@ -20,7 +20,7 @@ from utils import (
 )
 from utils import RolloutRecorder
 from env_runner import EnvRunner
-from evaluation_controls import effective_action_limit, resolve_episode_ids
+from evaluation_controls import effective_action_limit, low_level_call_label, resolve_episode_ids
 from subgoal_predictor import build_subgoal_predictor, SubgoalPredictorBase
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -85,6 +85,7 @@ class Args:
     method_name: str = ""
     gpu_device: str = ""
     qwen_model_reused: bool = False
+    low_level_server_already_warm: bool = False
     # In our experiments, we just set this to 1
 
 
@@ -345,10 +346,9 @@ class EpisodeEvaluator:
             element["simple_subgoal"] = subgoal
             element["grounded_subgoal"] = subgoal
 
-        call_label = (
-            "first_after_server_restore"
-            if self.low_level_infer_call_index == 0
-            else "warm"
+        call_label = low_level_call_label(
+            self.low_level_infer_call_index,
+            self.args.low_level_server_already_warm,
         )
         with self.performance_trace.span(
             "episode.low_level_infer",
@@ -458,6 +458,7 @@ def evaluate(args: Args):
         "startup.total",
         metadata={
             "qwen_model_reused": args.qwen_model_reused,
+            "low_level_server_already_warm": args.low_level_server_already_warm,
             "step_budget_semantics": args.step_budget_semantics,
         },
     ):

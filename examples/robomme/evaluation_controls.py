@@ -51,3 +51,14 @@ def effective_action_limit(max_steps: int, semantics: str = "released") -> int:
     if semantics not in STEP_BUDGET_SEMANTICS:
         raise ValueError(f"step budget semantics must be one of {STEP_BUDGET_SEMANTICS}")
     return max_steps + 1 if semantics == "released" else max_steps
+
+
+def low_level_call_label(call_index: int, server_already_warm: bool = False) -> str:
+    """Classify GroundSG calls relative to the persistent server restore."""
+    if isinstance(call_index, bool) or not isinstance(call_index, int) or call_index < 0:
+        raise ValueError("call_index must be a non-negative integer")
+    if not isinstance(server_already_warm, bool):
+        raise ValueError("server_already_warm must be boolean")
+    if call_index == 0 and not server_already_warm:
+        return "first_after_server_restore"
+    return "warm"

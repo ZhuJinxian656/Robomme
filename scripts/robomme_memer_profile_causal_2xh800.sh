@@ -47,6 +47,7 @@ JOB_STATUS="failed"
 RENDER_BACKEND=""
 RENDERER=""
 SOURCE_COMMIT=""
+LOW_LEVEL_SERVER_WARM=false
 
 die() { printf 'ERROR: %s\n' "$*" >&2; exit 1; }
 
@@ -110,7 +111,7 @@ validate_csv() {
 
 condition_metadata() {
     "$SIM_PYTHON" - "$1" "$2" "$3" "$4" "$5" "$6" "$7" "$8" "$9" \
-        "$POLICY_CKPT" "$QWEN_BASE" "$QWEN_ADAPTER" "$MEMER_ADAPTER" "$RENDERER" <<'PY'
+        "$POLICY_CKPT" "$QWEN_BASE" "$QWEN_ADAPTER" "$MEMER_ADAPTER" "$RENDERER" "$LOW_LEVEL_SERVER_WARM" <<'PY'
 import json
 import sys
 method, mode, task = sys.argv[1:4]
@@ -125,6 +126,7 @@ payload = {
     "effective_action_limit": int(sys.argv[7]),
     "step_budget_semantics": sys.argv[8],
     "qwen_model_reused": False,
+    "groundsg_server_already_warm": sys.argv[15] == "true",
     "qwen_load_state": "cold_loaded_in_isolated_evaluator" if method in {"qwenvl", "memer"} else "not_applicable",
     "gpu_assignment": {"groundsg": 0, "simulator_and_qwen": 1},
     "checkpoint_paths": {
@@ -190,6 +192,9 @@ run_condition() {
         --args.timing-events-log="$events" --args.run-id="$run_id"
         --args.method-name="$method" --args.gpu-device=physical_gpu_1_visible_as_cuda_0
     )
+    if [[ "$LOW_LEVEL_SERVER_WARM" == true ]]; then
+        eval_args+=(--args.low-level-server-already-warm)
+    fi
     case "$method" in
         oracle)
             eval_args+=(--args.use-oracle)
@@ -218,6 +223,9 @@ run_condition() {
     wait "$EVALUATOR_PID"
     eval_status="$?"
     set -e
+    if [[ "$eval_status" -eq 0 ]]; then
+        LOW_LEVEL_SERVER_WARM=true
+    fi
     EVALUATOR_PID=""
     stop_pid "$CONDITION_SAMPLER_PID"
     CONDITION_SAMPLER_PID=""

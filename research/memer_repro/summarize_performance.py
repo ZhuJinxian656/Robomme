@@ -231,6 +231,8 @@ def runtime_projection(components: dict[str, Any],
         "inclusive", {}).get("total_sec", 0.0)
     conditions, episodes = 4, 6 * 3 * 4
     base = {
+        "training_performed": False,
+        "benchmark_reproduced": False,
         "pilot": {"tasks": 6, "episodes_per_task": 3, "conditions": conditions},
         "future_pilot_launched": False,
         "assumptions": [
