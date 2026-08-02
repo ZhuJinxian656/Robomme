@@ -26,6 +26,12 @@ def test_gate_a_entrypoint_runs_only_required_closed_loop_controls() -> None:
     assert "DIAGNOSTIC_ROOT=" in text
 
 
+def test_gate_a_entrypoint_passes_readonly_names_through_env() -> None:
+    lines = SCRIPT.read_text(encoding="utf-8").splitlines()
+    branch_assignment = next(index for index, line in enumerate(lines) if line.startswith("EXPECTED_BRANCH="))
+    assert lines[branch_assignment - 1].strip().startswith("env")
+
+
 def test_gate_a_entrypoint_runs_replay_clamps_and_acceptance_audit() -> None:
     text = SCRIPT.read_text(encoding="utf-8")
     assert "memer_causal_replay.py" in text

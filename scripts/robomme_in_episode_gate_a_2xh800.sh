@@ -98,6 +98,7 @@ trap finalize EXIT
 PYTHONPATH="${REPO}${PYTHONPATH:+:${PYTHONPATH}}" "$TEST_PYTHON" -m pytest -q tests/memer \
     > >(tee "$TEST_LOG") 2>&1
 
+env \
 EXPECTED_BRANCH="$EXPECTED_BRANCH" \
 OUTPUT_ROOT="$CLOSED_LOOP_OUTPUT" \
 RUN_NAME=gate_a \
