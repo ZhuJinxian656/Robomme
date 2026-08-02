@@ -10,11 +10,27 @@ from pathlib import Path
 import random
 import re
 import shutil
+import sys
 import time
 from typing import Any, Literal
 
 import imageio
 import numpy as np
+
+_ROBOMME_ROOT = Path(__file__).resolve().parents[2]
+if str(_ROBOMME_ROOT) not in sys.path:
+    sys.path.insert(0, str(_ROBOMME_ROOT))
+from in_episode_protocol import (  # noqa: E402
+    ArtifactReadAuditor,
+    FrameRef,
+    MEMER_DIAGNOSTIC_READ_MODES,
+    initial_plus_recent,
+    latest_k,
+    matched_age_random,
+    matched_duplicate_recent,
+    selected_event_drop,
+    temporal_order_shuffle,
+)
 
 os.environ["IMAGE_MAX_TOKEN_NUM"] = "256"
 os.environ["VIDEO_MAX_TOKEN_NUM"] = "64"
@@ -22,8 +38,18 @@ os.environ["FPS_MAX_FRAMES"] = "10"
 
 MemERImplementation = Literal["robomme_exact", "author_release"]
 MEMER_IMPLEMENTATIONS = ("robomme_exact", "author_release")
-MemERReadMode = Literal["released_full", "recent_only", "matched_random"]
-MEMER_READ_MODES = ("released_full", "recent_only", "matched_random")
+MemERReadMode = Literal[
+    "released_full",
+    "recent_only",
+    "matched_random",
+    "matched_age_random",
+    "matched_duplicate_recent",
+    "selected_event_drop",
+    "temporal_order_shuffle",
+    "latest_k",
+    "initial_plus_recent",
+]
+MEMER_READ_MODES = MEMER_DIAGNOSTIC_READ_MODES
 _BOX_PATTERN = re.compile(r"<\|box_start\|>\((\d+),(\d+)\)<\|box_end\|>")
 _FRAME_PATTERN = re.compile(r"step_(\d+)_image\.png$")
 
@@ -62,6 +88,11 @@ class Qwen3VLModelMemER:
         high_level_log_path: str | None = None,
         read_mode: MemERReadMode = "released_full",
         intervention_seed: int = 0,
+        artifact_read_audit_path: str | None = None,
+        diagnostic_only: bool = False,
+        latest_k_value: int = 4,
+        matched_age_exclusion_window: int = 8,
+        selected_event_drop_frame_id: str = "",
         attn_impl: str = "flash_attention_2",
         performance_trace: Any | None = None,
         gpu_device: str = "",
@@ -82,6 +113,11 @@ class Qwen3VLModelMemER:
         self.high_level_log_path = Path(high_level_log_path).expanduser().resolve() if high_level_log_path else None
         self.read_mode = read_mode
         self.intervention_seed = intervention_seed
+        self.artifact_read_auditor = ArtifactReadAuditor(artifact_read_audit_path)
+        self.diagnostic_only = diagnostic_only
+        self.latest_k_value = latest_k_value
+        self.matched_age_exclusion_window = matched_age_exclusion_window
+        self.selected_event_drop_frame_id = selected_event_drop_frame_id
         self.attn_impl = attn_impl
         self.performance_trace = performance_trace
         self.gpu_device = gpu_device
@@ -140,6 +176,11 @@ class Qwen3VLModelMemER:
         high_level_log_path: str | None = None,
         read_mode: MemERReadMode = "released_full",
         intervention_seed: int = 0,
+        artifact_read_audit_path: str | None = None,
+        diagnostic_only: bool = False,
+        latest_k_value: int = 4,
+        matched_age_exclusion_window: int = 8,
+        selected_event_drop_frame_id: str = "",
         performance_trace: Any | None = None,
         gpu_device: str = "",
     ) -> Qwen3VLModelMemER:
@@ -153,6 +194,11 @@ class Qwen3VLModelMemER:
         instance.high_level_log_path = Path(high_level_log_path).expanduser().resolve() if high_level_log_path else None
         instance.read_mode = read_mode
         instance.intervention_seed = intervention_seed
+        instance.artifact_read_auditor = ArtifactReadAuditor(artifact_read_audit_path)
+        instance.diagnostic_only = diagnostic_only
+        instance.latest_k_value = latest_k_value
+        instance.matched_age_exclusion_window = matched_age_exclusion_window
+        instance.selected_event_drop_frame_id = selected_event_drop_frame_id
         instance.attn_impl = "unit_test"
         instance.performance_trace = performance_trace
         instance.gpu_device = gpu_device
@@ -187,6 +233,8 @@ class Qwen3VLModelMemER:
         self._pending_image_write_sec = 0.0
         self._pending_image_write_count = 0
         self._last_request_construction_sec = 0.0
+        self.last_inference_latency_sec: float | None = None
+        self.frame_provenance: dict[str, dict[str, Any]] = {}
 
     @property
     def released_key_frame_paths(self) -> dict[int, str]:
@@ -280,12 +328,50 @@ class Qwen3VLModelMemER:
         self.current_execution_frame_paths: list[str] = []
         self.high_level_call_index = 0
         self.last_response: str | None = None
+        self.last_inference_latency_sec = None
         self.last_request_audit: dict[str, Any] = {}
         self.last_intervention_audit = {}
         self._last_cluster_mapping = {}
         self._pending_image_write_sec = 0.0
         self._pending_image_write_count = 0
         self._last_request_construction_sec = 0.0
+        self.frame_provenance = {}
+
+    def mutable_state_snapshot(self) -> dict[str, int]:
+        """Return deterministic sizes for all MemER episode-derived state."""
+        return {
+            "memory_bank_size": len(getattr(self, "key_frame_paths", {})),
+            "candidate_event_count": len(getattr(self, "candidate_write_events", [])),
+            "recent_buffer_size": len(getattr(self, "current_execution_frame_paths", [])),
+            "execution_frame_count": len(getattr(self, "execution_frame_paths", [])),
+            "subgoal_history_size": len(getattr(self, "subgoals", [])),
+            "frame_provenance_count": len(getattr(self, "frame_provenance", {})),
+        }
+
+    def reset_episode_state(self) -> dict[str, int]:
+        """Clear every MemER state item that may derive from an episode."""
+        self.task_name = None
+        self.episode_id = None
+        self.current_action_step = None
+        self.task_goal = None
+        self.video_path = None
+        self.subgoals = []
+        self.key_frame_paths = {}
+        self.candidate_write_events = []
+        self.last_candidate_write_events = []
+        self.execution_frame_paths = []
+        self.current_execution_frame_paths = []
+        self.high_level_call_index = 0
+        self.last_response = None
+        self.last_inference_latency_sec = None
+        self.last_request_audit = {}
+        self.last_intervention_audit = {}
+        self._last_cluster_mapping = {}
+        self._pending_image_write_sec = 0.0
+        self._pending_image_write_count = 0
+        self._last_request_construction_sec = 0.0
+        self.frame_provenance = {}
+        return self.mutable_state_snapshot()
 
     def merge_key_frame_paths(self, dist: int = 8) -> list[int]:
         key_frame_ids = list(self.key_frame_paths.keys())
@@ -423,6 +509,14 @@ class Qwen3VLModelMemER:
         with trace_context as active_span:
             imageio.imwrite(image_path, image_query)
             self.execution_frame_paths.append(image_path)
+            self.frame_provenance[image_path] = {
+                "frame_id": str(len(self.execution_frame_paths) - 1),
+                "path": image_path,
+                "task": self.task_name,
+                "episode_id": self.episode_id,
+                "timestep": self.current_action_step,
+                "event_id": None,
+            }
             if active_span is not None:
                 active_span.metadata["bytes"] = Path(image_path).stat().st_size
         duration_sec = (time.perf_counter_ns() - start_perf_ns) / 1_000_000_000
@@ -445,6 +539,49 @@ class Qwen3VLModelMemER:
         indices = list(range(len(self.execution_frame_paths) - 1, -1, -2))[:8]
         return [self.execution_frame_paths[index] for index in reversed(indices)]
 
+    def _frame_ref(self, path: str) -> FrameRef:
+        provenance = self.frame_provenance.get(path)
+        if provenance is None:
+            return FrameRef(
+                frame_id=str(_frame_index(path)),
+                path=path,
+                task=self.task_name or "unscoped",
+                episode_id=self.episode_id if self.episode_id is not None else -1,
+                timestep=_frame_index(path),
+            )
+        return FrameRef(
+            frame_id=str(provenance["frame_id"]),
+            path=str(provenance["path"]),
+            task=str(provenance["task"]),
+            episode_id=int(provenance["episode_id"]),
+            timestep=int(provenance["timestep"]),
+            event_id=provenance.get("event_id"),
+        )
+
+    def _audit_prompt_reads(self, visible_paths: list[str], recent_paths: list[str]) -> None:
+        if self.artifact_read_auditor.path is None:
+            return
+        if self.task_name is None or self.episode_id is None or self.current_action_step is None:
+            raise MemERParseError("episode provenance is incomplete for strict artifact auditing")
+        for artifact_type, paths, allow_current in (
+            ("selected_memory", visible_paths, False),
+            ("recent_frame", recent_paths, True),
+        ):
+            for path in paths:
+                provenance = self.frame_provenance.get(path, {})
+                self.artifact_read_auditor.audit(
+                    requested=path,
+                    artifact_type=artifact_type,
+                    source_task=provenance.get("task"),
+                    source_episode=provenance.get("episode_id"),
+                    source_timestep=provenance.get("timestep"),
+                    requesting_task=self.task_name,
+                    requesting_episode=self.episode_id,
+                    requesting_timestep=self.current_action_step,
+                    allow_current_observation=allow_current,
+                    diagnostic_only=self.diagnostic_only,
+                )
+
     def _select_visible_memory_paths(self) -> list[str]:
         released_paths = list(self.key_frame_paths.values())
         released_indices = [_frame_index(path) for path in released_paths]
@@ -452,12 +589,13 @@ class Qwen3VLModelMemER:
         eligible_pool: list[tuple[int, str]] = []
         preferred_pool: list[tuple[int, str]] = []
         replacement_used = False
+        detail: dict[str, Any] = {}
 
         if self.read_mode == "released_full":
             visible_paths = released_paths
         elif self.read_mode == "recent_only":
             visible_paths = []
-        else:
+        elif self.read_mode == "matched_random":
             recent_indices = {_frame_index(path) for path in self.current_execution_frame_paths}
             released_set = set(released_indices)
             eligible_pool = [
@@ -490,6 +628,58 @@ class Qwen3VLModelMemER:
                     selected.append(generator.choice(eligible_pool))
                 generator.shuffle(selected)
             visible_paths = [path for _, path in selected]
+        else:
+            released_refs = [self._frame_ref(path) for path in released_paths]
+            recent_refs = [self._frame_ref(path) for path in self.current_execution_frame_paths]
+            history_refs = [self._frame_ref(path) for path in self.execution_frame_paths]
+            task = self.task_name or "unscoped"
+            episode_id = self.episode_id if self.episode_id is not None else -1
+            decision_timestep = (
+                self.current_action_step
+                if self.current_action_step is not None
+                else max([frame.timestep for frame in history_refs], default=-1) + 1
+            )
+            if self.read_mode == "matched_age_random":
+                chosen, detail = matched_age_random(
+                    released_refs,
+                    history_refs,
+                    recent_refs,
+                    task=task,
+                    episode_id=episode_id,
+                    decision_timestep=decision_timestep,
+                    exclusion_window=self.matched_age_exclusion_window,
+                    seed=self.intervention_seed,
+                    call_index=self.high_level_call_index,
+                )
+            elif self.read_mode == "matched_duplicate_recent":
+                chosen, detail = matched_duplicate_recent(len(released_refs), recent_refs)
+            elif self.read_mode == "selected_event_drop":
+                chosen, detail = selected_event_drop(
+                    released_refs,
+                    dropped_frame_id=self.selected_event_drop_frame_id,
+                )
+            elif self.read_mode == "temporal_order_shuffle":
+                chosen, detail = temporal_order_shuffle(
+                    released_refs,
+                    seed=self.intervention_seed,
+                    task=task,
+                    episode_id=episode_id,
+                    call_index=self.high_level_call_index,
+                )
+            elif self.read_mode == "latest_k":
+                chosen, detail = latest_k(released_refs, self.latest_k_value)
+            elif self.read_mode == "initial_plus_recent":
+                first_id = history_refs[0].frame_id if history_refs else ""
+                chosen, detail = initial_plus_recent(
+                    history_refs,
+                    first_execution_frame_id=first_id,
+                )
+            else:  # pragma: no cover - guarded by constructor validation
+                raise MemERParseError(f"unsupported read mode: {self.read_mode}")
+            visible_paths = [frame.path for frame in chosen]
+            requested_count = len(visible_paths)
+            eligible_pool = [(_frame_index(frame.path), frame.path) for frame in history_refs]
+            replacement_used = bool(detail.get("replacement_used", False))
 
         self.last_intervention_audit = {
             "intervention_mode": self.read_mode,
@@ -501,6 +691,7 @@ class Qwen3VLModelMemER:
             "random_preferred_pool": [index for index, _ in preferred_pool],
             "replacement_used": replacement_used,
             "intervention_seed": self.intervention_seed,
+            **detail,
         }
         return visible_paths
 
@@ -508,6 +699,7 @@ class Qwen3VLModelMemER:
         video_prefix = "The task has a video input for initial setup: <video>\n" if self.video_path else ""
         self.current_execution_frame_paths = self._get_current_execution_frame_paths()
         visible_memory_paths = self._select_visible_memory_paths()
+        self._audit_prompt_reads(visible_memory_paths, self.current_execution_frame_paths)
 
         user_prompt = (
             f"{video_prefix}The task goal is: {self.task_goal}\n"
@@ -785,6 +977,7 @@ class Qwen3VLModelMemER:
         engine_infer_sec = (
             time.perf_counter_ns() - infer_start_perf_ns
         ) / 1_000_000_000
+        self.last_inference_latency_sec = engine_infer_sec
         response_item = response[0]
         raw_response = response_item.choices[0].message.content
         print("Response: ", raw_response)

@@ -58,6 +58,7 @@ class SubgoalPredictorBase:
         pass
 
     def start_episode(self, epstate: EpisodeState, env_runner: EnvRunner) -> None:
+        self.video_buffer.clear()
         self.env_name = env_runner.env_id
         self.episode_id = env_runner.episode_id
         self.task_goal = env_runner.task_goal
@@ -80,6 +81,32 @@ class SubgoalPredictorBase:
 
     def end_episode(self, epstate: EpisodeState, success_flag: str) -> None:
         pass
+
+    def mutable_state_snapshot(self) -> dict[str, int]:
+        api = getattr(self, "api", None)
+        if api is not None and hasattr(api, "mutable_state_snapshot"):
+            snapshot = dict(api.mutable_state_snapshot())
+        else:
+            snapshot = {
+                "memory_bank_size": 0,
+                "candidate_event_count": 0,
+                "recent_buffer_size": 0,
+                "subgoal_history_size": 0,
+            }
+        snapshot["predictor_video_buffer_size"] = len(self.video_buffer)
+        return snapshot
+
+    def reset_episode_state(self) -> dict[str, int]:
+        api = getattr(self, "api", None)
+        if api is not None and hasattr(api, "reset_episode_state"):
+            api.reset_episode_state()
+        self.video_buffer.clear()
+        self.episode_dir = None
+        self.env_name = None
+        self.episode_id = None
+        self.task_goal = None
+        self.env_runner = None
+        return self.mutable_state_snapshot()
 
 
 class NullSubgoalPredictor(SubgoalPredictorBase):
@@ -228,6 +255,15 @@ class MemERSubgoalPredictor(SubgoalPredictorBase):
             high_level_log_path=self.args.per_high_level_call_log or None,
             read_mode=self.args.memer_read_mode,
             intervention_seed=self.args.memer_intervention_seed,
+            artifact_read_audit_path=getattr(self.args, "artifact_read_audit_log", "") or None,
+            diagnostic_only=getattr(self.args, "diagnostic_only", False),
+            latest_k_value=getattr(self.args, "memer_latest_k", 4),
+            matched_age_exclusion_window=getattr(
+                self.args, "memer_matched_age_exclusion_window", 8
+            ),
+            selected_event_drop_frame_id=getattr(
+                self.args, "memer_selected_event_drop_frame_id", ""
+            ),
             attn_impl=self.args.qwen_attn_impl,
             performance_trace=getattr(self.args, "_performance_trace", None),
             gpu_device=self.args.gpu_device,
@@ -288,6 +324,3 @@ def build_subgoal_predictor(
         return OracleSubgoalPredictor(args, save_dir)
     
     return NullSubgoalPredictor(args, save_dir)
-
-
-

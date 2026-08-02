@@ -21,10 +21,14 @@ readonly MAX_STEPS="${MAX_STEPS:-256}"
 readonly STEP_BUDGET_SEMANTICS="${STEP_BUDGET_SEMANTICS:-released}"
 readonly MEMER_READ_MODE="${MEMER_READ_MODE:-released_full}"
 readonly MEMER_INTERVENTION_SEED="${MEMER_INTERVENTION_SEED:-7}"
+readonly MEMER_LATEST_K="${MEMER_LATEST_K:-4}"
+readonly MEMER_MATCHED_AGE_EXCLUSION_WINDOW="${MEMER_MATCHED_AGE_EXCLUSION_WINDOW:-8}"
+readonly MEMER_SELECTED_EVENT_DROP_FRAME_ID="${MEMER_SELECTED_EVENT_DROP_FRAME_ID:-}"
+readonly DIAGNOSTIC_ROOT="${DIAGNOSTIC_ROOT:-}"
 readonly PORT="${PORT:-18141}"
 readonly PINNED_UPSTREAM="ecf086c3be7c2223167d9bb2f6ef1f0a6e24353b"
 readonly REQUIRED_BASE="bac936bcfbedbc0f1f179e3f2d976e1d68ee9250"
-readonly EXPECTED_BRANCH="codex/robomme-memer-profile-causal-v1"
+readonly EXPECTED_BRANCH="${EXPECTED_BRANCH:-codex/robomme-memer-profile-causal-v1}"
 readonly MANIFEST_TOOL="${REPO}/research/memer_repro/job_manifest.py"
 readonly TRACE_TOOL="${REPO}/research/memer_repro/performance_trace.py"
 readonly RESOURCE_TOOL="${REPO}/research/memer_repro/resource_sampler.py"
@@ -209,10 +213,24 @@ run_condition() {
                 --args.qwen-base-model-path="$QWEN_BASE" --args.qwen-attn-impl=sdpa
                 --args.memer-implementation=robomme_exact --args.keep-memer-artifacts
                 --args.memer-read-mode="$mode"
-                --args.memer-intervention-seed="$MEMER_INTERVENTION_SEED")
+                --args.memer-intervention-seed="$MEMER_INTERVENTION_SEED"
+                --args.memer-latest-k="$MEMER_LATEST_K"
+                --args.memer-matched-age-exclusion-window="$MEMER_MATCHED_AGE_EXCLUSION_WINDOW"
+                --args.memer-selected-event-drop-frame-id="$MEMER_SELECTED_EVENT_DROP_FRAME_ID")
             ;;
         *) die "unsupported method: $method" ;;
     esac
+    if [[ -n "$DIAGNOSTIC_ROOT" ]]; then
+        eval_args+=(
+            --args.artifact-read-audit-log="${DIAGNOSTIC_ROOT}/episode_isolation/artifact_read_audit.jsonl"
+            --args.initialization-audit-log="${DIAGNOSTIC_ROOT}/episode_isolation/initialization_audits.jsonl"
+            --args.reset-audit-log="${DIAGNOSTIC_ROOT}/episode_isolation/reset_audits.jsonl"
+            --args.experience-record-root="${DIAGNOSTIC_ROOT}/experience_records"
+            --args.source-commit="$SOURCE_COMMIT"
+            --args.checkpoint-revisions-json='{"groundsg":"5db4d53ddb98c7f80cab08792dd53d985d712ab1","memer_adapter":"a243356b18a33a8b812be06952e49d239e8e614d","qwen_base":"ebb281ec70b05090aa6165b016eac8ec08e71b17","qwenvl_adapter":"a243356b18a33a8b812be06952e49d239e8e614d"}'
+            --args.run-manifest-path="${condition_dir}/run_manifest.json"
+        )
+    fi
 
     CUDA_VISIBLE_DEVICES=1 "$SIM_PYTHON" "$REPO/examples/robomme/eval.py" \
         "${eval_args[@]}" > >(tee -a "${condition_dir}/evaluator.log") 2>&1 &
@@ -279,6 +297,7 @@ validate_csv EPISODE_IDS "$EPISODE_IDS" '^[0-9,]+$'
 validate_csv MEMER_READ_MODE "$MEMER_READ_MODE" '^[a-z_,]+$'
 [[ ! -e "$RUN_DIR" ]] || die "run directory already exists: $RUN_DIR"
 [[ "$(git -C "$REPO" branch --show-current)" == "$EXPECTED_BRANCH" ]] || die "wrong source branch"
+[[ -z "$(git -C "$REPO" status --porcelain)" ]] || die "source worktree must be clean"
 git -C "$REPO" merge-base --is-ancestor "$PINNED_UPSTREAM" HEAD || die "pinned upstream is not an ancestor"
 git -C "$REPO" merge-base --is-ancestor "$REQUIRED_BASE" HEAD || die "required reproduction base is not an ancestor"
 command -v nvidia-smi >/dev/null || die "this entrypoint must run inside a GPU task"
@@ -381,7 +400,7 @@ fi
 
 nvidia-smi --query-gpu=index,name,uuid,driver_version,memory.total --format=csv,noheader \
     >"${RUN_DIR}/gpu_inventory.txt"
-"$SIM_PYTHON" - "$RUN_DIR" "$SOURCE_COMMIT" "$RENDERER" "$RENDER_BACKEND" <<'PY'
+"$SIM_PYTHON" - "$RUN_DIR" "$SOURCE_COMMIT" "$RENDERER" "$RENDER_BACKEND" "$EXPECTED_BRANCH" <<'PY'
 import json, os, platform, sys
 from pathlib import Path
 root = Path(sys.argv[1])
@@ -404,7 +423,7 @@ if cpu_max:
     if quota != "max":
         cpu_quota_cores = int(quota) / int(period)
 (root / "source_manifest.json").write_text(json.dumps({
-    "schema_version": 1, "branch": "codex/robomme-memer-profile-causal-v1",
+    "schema_version": 1, "branch": sys.argv[5],
     "source_commit": sys.argv[2], "required_base": "bac936bcfbedbc0f1f179e3f2d976e1d68ee9250",
     "pinned_upstream": "ecf086c3be7c2223167d9bb2f6ef1f0a6e24353b",
     "training_performed": False, "benchmark_reproduced": False}, indent=2, sort_keys=True) + "\n")
@@ -440,8 +459,10 @@ for method in "${method_list[@]}"; do
         active_modes=(released_full)
     fi
     for mode in "${active_modes[@]}"; do
-        [[ "$mode" == "released_full" || "$mode" == "recent_only" || "$mode" == "matched_random" ]] \
-            || die "unsupported MEMER_READ_MODE: $mode"
+        case "$mode" in
+            released_full|recent_only|matched_random|matched_age_random|matched_duplicate_recent|selected_event_drop|temporal_order_shuffle|latest_k|initial_plus_recent) ;;
+            *) die "unsupported MEMER_READ_MODE: $mode" ;;
+        esac
         for task in "${task_list[@]}"; do
             for episode in "${episode_list[@]}"; do
                 run_condition "$method" "$mode" "$task" "$episode"

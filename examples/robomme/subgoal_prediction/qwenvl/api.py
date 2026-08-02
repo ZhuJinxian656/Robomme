@@ -154,11 +154,43 @@ class Qwen3VLModel:
         self.history_grounded_subgoals = []
         self.history_grounded_bboxes = []
         self.last_response = None
+        self.last_inference_latency_sec: float | None = None
 
         self.high_level_call_index = 0
         self.task_name = None
         self.episode_id = None
         self.last_request_audit = {}
+
+    def mutable_state_snapshot(self) -> dict[str, int]:
+        """Return deterministic sizes for Qwen episode-derived state."""
+        return {
+            "memory_bank_size": 0,
+            "candidate_event_count": 0,
+            "recent_buffer_size": len(getattr(self, "total_images", [])),
+            "subgoal_history_size": len(getattr(self, "subgoals", []))
+            + len(getattr(self, "history_simple_subgoals", []))
+            + len(getattr(self, "history_grounded_subgoals", [])),
+        }
+
+    def reset_episode_state(self) -> dict[str, int]:
+        """Clear all episode-derived Qwen state without touching immutable weights."""
+        self.save_dir = ""
+        self.save_json_path = ""
+        self.video_path = None
+        self.task_goal = None
+        self.conversation_history = []
+        self.total_images = []
+        self.subgoals = []
+        self.history_simple_subgoals = []
+        self.history_grounded_subgoals = []
+        self.history_grounded_bboxes = []
+        self.last_response = None
+        self.last_inference_latency_sec = None
+        self.high_level_call_index = 0
+        self.task_name = None
+        self.episode_id = None
+        self.last_request_audit = {}
+        return self.mutable_state_snapshot()
 
     def set_episode_context(self, task_name: str, episode_id: int) -> None:
         self.task_name = task_name
@@ -322,6 +354,7 @@ class Qwen3VLModel:
             qwen_infer_sec = (
                 time.perf_counter_ns() - infer_started
             ) / 1_000_000_000
+        self.last_inference_latency_sec = qwen_infer_sec if not reused else None
 
         print("Response: ", response)
         parse_started = time.perf_counter_ns()
