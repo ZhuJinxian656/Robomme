@@ -139,12 +139,14 @@ def test_matched_age_control_logs_age_and_uses_same_episode() -> None:
 
 def test_duplicate_recent_matches_released_prompt_image_count() -> None:
     model = configured_model("matched_duplicate_recent")
+    model.key_frame_paths = {index: path(index) for index in range(9)}
     request = model.build_infer_request_dict()
-    assert model.last_intervention_audit["actual_visible_memory_count"] == 3
-    assert len(request["images"]) == 3 + len(model.current_execution_frame_paths)
+    assert model.last_intervention_audit["actual_visible_memory_count"] == 9
+    assert len(request["images"]) == 9 + len(model.current_execution_frame_paths)
     assert set(model.last_intervention_audit["visible_memory_indices"]).issubset(
-        set(model.last_request_audit["recent_indices"])
+        set(model.last_request_audit["recent_indices"]) - {model.current_action_step}
     )
+    assert model.last_intervention_audit["excluded_nonhistorical_recent_frame_ids"] == ["20"]
 
 
 def test_selected_drop_removes_exactly_one_traceable_event_frame() -> None:

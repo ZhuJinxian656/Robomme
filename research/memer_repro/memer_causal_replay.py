@@ -232,8 +232,10 @@ def replay_one(loaded: Any, original: dict[str, Any],
         parsed_subgoal = model.call(action_step=model.current_action_step)
         raw_response = model.last_response
     except Exception as exc:
+        if any(base.__name__ == "EpisodeProtocolError" for base in type(exc).__mro__):
+            raise
         error = f"{type(exc).__name__}: {exc}"
-        raw_response = model.last_response
+        raw_response = getattr(model, "last_response", None)
     latency = (time.perf_counter_ns() - started) / 1e9
     reconstructed = list(model.last_request_audit.get("recent_indices", []))
     if reconstructed != recent:

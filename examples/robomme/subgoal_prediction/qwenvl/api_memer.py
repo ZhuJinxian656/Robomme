@@ -652,7 +652,25 @@ class Qwen3VLModelMemER:
                     call_index=self.high_level_call_index,
                 )
             elif self.read_mode == "matched_duplicate_recent":
-                chosen, detail = matched_duplicate_recent(len(released_refs), recent_refs)
+                historical_recent_refs = [
+                    frame for frame in recent_refs if frame.timestep < decision_timestep
+                ]
+                excluded_nonhistorical = [
+                    frame.frame_id
+                    for frame in recent_refs
+                    if frame.timestep >= decision_timestep
+                ]
+                chosen, detail = matched_duplicate_recent(
+                    len(released_refs), historical_recent_refs
+                )
+                detail.update(
+                    {
+                        "eligible_historical_recent_frame_ids": [
+                            frame.frame_id for frame in historical_recent_refs
+                        ],
+                        "excluded_nonhistorical_recent_frame_ids": excluded_nonhistorical,
+                    }
+                )
             elif self.read_mode == "selected_event_drop":
                 chosen, detail = selected_event_drop(
                     released_refs,
