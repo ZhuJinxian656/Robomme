@@ -26,6 +26,11 @@ readonly MEMER_MATCHED_AGE_EXCLUSION_WINDOW="${MEMER_MATCHED_AGE_EXCLUSION_WINDO
 readonly MEMER_SELECTED_EVENT_DROP_FRAME_ID="${MEMER_SELECTED_EVENT_DROP_FRAME_ID:-}"
 readonly DIAGNOSTIC_ROOT="${DIAGNOSTIC_ROOT:-}"
 readonly PORT="${PORT:-18141}"
+readonly REQUIRED_GPUS="${REQUIRED_GPUS:-2}"
+readonly POLICY_GPU_INDEX="${POLICY_GPU_INDEX:-0}"
+readonly EVALUATOR_GPU_INDEX="${EVALUATOR_GPU_INDEX:-1}"
+readonly POLICY_MEM_FRACTION="${POLICY_MEM_FRACTION:-0.90}"
+readonly PROFILE_ENTRYPOINT="${PROFILE_ENTRYPOINT:-${REPO}/scripts/robomme_memer_profile_causal_2xh800.sh}"
 readonly PINNED_UPSTREAM="ecf086c3be7c2223167d9bb2f6ef1f0a6e24353b"
 readonly REQUIRED_BASE="bac936bcfbedbc0f1f179e3f2d976e1d68ee9250"
 readonly EXPECTED_BRANCH="${EXPECTED_BRANCH:-codex/robomme-memer-profile-causal-v1}"
@@ -115,7 +120,8 @@ validate_csv() {
 
 condition_metadata() {
     "$SIM_PYTHON" - "$1" "$2" "$3" "$4" "$5" "$6" "$7" "$8" "$9" \
-        "$POLICY_CKPT" "$QWEN_BASE" "$QWEN_ADAPTER" "$MEMER_ADAPTER" "$RENDERER" "$LOW_LEVEL_SERVER_WARM" <<'PY'
+        "$POLICY_CKPT" "$QWEN_BASE" "$QWEN_ADAPTER" "$MEMER_ADAPTER" "$RENDERER" "$LOW_LEVEL_SERVER_WARM" \
+        "$POLICY_GPU_INDEX" "$EVALUATOR_GPU_INDEX" "$REQUIRED_GPUS" <<'PY'
 import json
 import sys
 method, mode, task = sys.argv[1:4]
@@ -132,7 +138,11 @@ payload = {
     "qwen_model_reused": False,
     "groundsg_server_already_warm": sys.argv[15] == "true",
     "qwen_load_state": "cold_loaded_in_isolated_evaluator" if method in {"qwenvl", "memer"} else "not_applicable",
-    "gpu_assignment": {"groundsg": 0, "simulator_and_qwen": 1},
+    "gpu_assignment": {
+        "groundsg": int(sys.argv[16]),
+        "simulator_and_qwen": int(sys.argv[17]),
+        "visible_gpu_count": int(sys.argv[18]),
+    },
     "checkpoint_paths": {
         "groundsg": sys.argv[10], "qwen_base": sys.argv[11],
         "qwenvl_adapter": sys.argv[12], "memer_adapter": sys.argv[13],
@@ -174,7 +184,7 @@ run_condition() {
         "$MAX_STEPS" "$effective_limit" "$STEP_BUDGET_SEMANTICS" "$MEMER_INTERVENTION_SEED")"
     "$SIM_PYTHON" "$MANIFEST_TOOL" start --run-dir "$condition_dir" \
         --stage profiled_closed_loop_condition --source-commit "$SOURCE_COMMIT" \
-        --required-gpus 2 --entrypoint "$REPO/scripts/robomme_memer_profile_causal_2xh800.sh" \
+        --required-gpus "$REQUIRED_GPUS" --entrypoint "$PROFILE_ENTRYPOINT" \
         --metadata-json "$metadata"
 
     "$SIM_PYTHON" "$RESOURCE_TOOL" --output "${condition_dir}/resource_samples.jsonl" \
@@ -194,7 +204,7 @@ run_condition() {
         --args.per-episode-log="${condition_dir}/episode.jsonl"
         --args.per-high-level-call-log="$high_log"
         --args.timing-events-log="$events" --args.run-id="$run_id"
-        --args.method-name="$method" --args.gpu-device=physical_gpu_1_visible_as_cuda_0
+        --args.method-name="$method" --args.gpu-device="physical_gpu_${EVALUATOR_GPU_INDEX}_visible_as_cuda_0"
     )
     if [[ "$LOW_LEVEL_SERVER_WARM" == true ]]; then
         eval_args+=(--args.low-level-server-already-warm)
@@ -232,7 +242,7 @@ run_condition() {
         )
     fi
 
-    CUDA_VISIBLE_DEVICES=1 "$SIM_PYTHON" "$REPO/examples/robomme/eval.py" \
+    CUDA_VISIBLE_DEVICES="$EVALUATOR_GPU_INDEX" "$SIM_PYTHON" "$REPO/examples/robomme/eval.py" \
         "${eval_args[@]}" > >(tee -a "${condition_dir}/evaluator.log") 2>&1 &
     EVALUATOR_PID="$!"
     printf '%s\n' "$EVALUATOR_PID" >"$evaluator_pid_file"
@@ -289,6 +299,13 @@ run_condition() {
 [[ "$MAX_STEPS" =~ ^[1-9][0-9]*$ ]] || die "MAX_STEPS must be a positive integer"
 [[ "$SEED" =~ ^[0-9]+$ ]] || die "SEED must be a non-negative integer"
 [[ "$MEMER_INTERVENTION_SEED" =~ ^[0-9]+$ ]] || die "MEMER_INTERVENTION_SEED must be non-negative"
+[[ "$REQUIRED_GPUS" =~ ^[1-9][0-9]*$ ]] || die "REQUIRED_GPUS must be a positive integer"
+[[ "$POLICY_GPU_INDEX" =~ ^[0-9]+$ ]] || die "POLICY_GPU_INDEX must be non-negative"
+[[ "$EVALUATOR_GPU_INDEX" =~ ^[0-9]+$ ]] || die "EVALUATOR_GPU_INDEX must be non-negative"
+[[ "$POLICY_MEM_FRACTION" =~ ^0\.[0-9]*[1-9][0-9]*$|^1\.0+$ ]] \
+    || die "POLICY_MEM_FRACTION must be in (0, 1]"
+(( POLICY_GPU_INDEX < REQUIRED_GPUS )) || die "POLICY_GPU_INDEX is outside visible GPU range"
+(( EVALUATOR_GPU_INDEX < REQUIRED_GPUS )) || die "EVALUATOR_GPU_INDEX is outside visible GPU range"
 [[ "$STEP_BUDGET_SEMANTICS" == "released" || "$STEP_BUDGET_SEMANTICS" == "strict" ]] \
     || die "STEP_BUDGET_SEMANTICS must be released or strict"
 validate_csv METHODS "$METHODS" '^[A-Za-z0-9_,-]+$'
@@ -302,7 +319,8 @@ git -C "$REPO" merge-base --is-ancestor "$PINNED_UPSTREAM" HEAD || die "pinned u
 git -C "$REPO" merge-base --is-ancestor "$REQUIRED_BASE" HEAD || die "required reproduction base is not an ancestor"
 command -v nvidia-smi >/dev/null || die "this entrypoint must run inside a GPU task"
 mapfile -t GPU_NAMES < <(nvidia-smi --query-gpu=name --format=csv,noheader)
-[[ "${#GPU_NAMES[@]}" -eq 2 ]] || die "exactly two visible GPUs are required; found ${#GPU_NAMES[@]}"
+[[ "${#GPU_NAMES[@]}" -eq "$REQUIRED_GPUS" ]] \
+    || die "expected ${REQUIRED_GPUS} visible GPUs; found ${#GPU_NAMES[@]}"
 for gpu in "${GPU_NAMES[@]}"; do
     [[ "$gpu" == *H800* ]] || die "expected H800 GPUs, found ${GPU_NAMES[*]}"
 done
@@ -344,8 +362,8 @@ print(json.dumps({"task": sys.argv[1], "episode": sys.argv[2], "method": sys.arg
 PY
 )"
 "$SIM_PYTHON" "$MANIFEST_TOOL" start --run-dir "$RUN_DIR" \
-    --stage memer_profile_causal --source-commit "$SOURCE_COMMIT" --required-gpus 2 \
-    --entrypoint "$REPO/scripts/robomme_memer_profile_causal_2xh800.sh" --metadata-json "$metadata"
+    --stage memer_profile_causal --source-commit "$SOURCE_COMMIT" --required-gpus "$REQUIRED_GPUS" \
+    --entrypoint "$PROFILE_ENTRYPOINT" --metadata-json "$metadata"
 
 "$SIM_PYTHON" "$RESOURCE_TOOL" --output "${RUN_DIR}/resource_samples.jsonl" \
     --run-id "$RUN_NAME" --policy-pid-file "${RUN_DIR}/policy.pid" --interval-sec 1.0 \
@@ -365,7 +383,7 @@ trace_begin "$JOB_EVENTS" "$phase_token" startup.sapien_overlay_check "$RUN_NAME
     --manifest-sha256 "$SAPIEN_OVERLAY_MANIFEST_SHA256"
 trace_finish "$phase_token"
 
-mapfile -t VULKAN_ENV < <(CUDA_VISIBLE_DEVICES=1 "$SIM_PYTHON" "$VULKAN_TOOL" prepare --run-dir "$RUN_DIR")
+mapfile -t VULKAN_ENV < <(CUDA_VISIBLE_DEVICES="$EVALUATOR_GPU_INDEX" "$SIM_PYTHON" "$VULKAN_TOOL" prepare --run-dir "$RUN_DIR")
 [[ "${#VULKAN_ENV[@]}" -eq 2 ]] || die "Vulkan prepare returned invalid environment"
 export VK_ICD_FILENAMES="${VULKAN_ENV[0]}"
 if [[ -n "${VULKAN_ENV[1]}" ]]; then
@@ -374,7 +392,7 @@ fi
 export SAPIEN_RENDER_DEVICE=cuda
 phase_token="${RUN_DIR}/native_probe.token.json"
 trace_begin "$JOB_EVENTS" "$phase_token" startup.renderer_native_probe "$RUN_NAME" "$STARTUP_TOKEN"
-if CUDA_VISIBLE_DEVICES=1 "$SIM_PYTHON" "$VULKAN_TOOL" probe \
+if CUDA_VISIBLE_DEVICES="$EVALUATOR_GPU_INDEX" "$SIM_PYTHON" "$VULKAN_TOOL" probe \
     --device cuda --output "${RUN_DIR}/native_vulkan_preflight.json"; then
     trace_finish "$phase_token"
     RENDER_BACKEND=cuda
@@ -392,7 +410,7 @@ else
     export SAPIEN_RENDER_DEVICE=pci:0
     RENDER_BACKEND=pci:0
     RENDERER="SwiftShader CPU Vulkan fallback"
-    CUDA_VISIBLE_DEVICES=1 "$SIM_PYTHON" "$VULKAN_TOOL" probe \
+    CUDA_VISIBLE_DEVICES="$EVALUATOR_GPU_INDEX" "$SIM_PYTHON" "$VULKAN_TOOL" probe \
         --device pci:0 --output "${RUN_DIR}/swiftshader_vulkan_preflight.json"
     cp "${RUN_DIR}/swiftshader_vulkan_preflight.json" "${RUN_DIR}/vulkan_preflight.json"
     trace_finish "$phase_token"
@@ -438,7 +456,7 @@ PY
 
 phase_token="${RUN_DIR}/policy_restore.token.json"
 trace_begin "$JOB_EVENTS" "$phase_token" startup.policy_server_restore_to_ready "$RUN_NAME" "$STARTUP_TOKEN"
-CUDA_VISIBLE_DEVICES=0 XLA_PYTHON_CLIENT_MEM_FRACTION=0.90 "$POLICY_PYTHON" \
+CUDA_VISIBLE_DEVICES="$POLICY_GPU_INDEX" XLA_PYTHON_CLIENT_MEM_FRACTION="$POLICY_MEM_FRACTION" "$POLICY_PYTHON" \
     "$REPO/scripts/serve_policy.py" "--seed=${SEED}" "--port=${PORT}" \
     policy:checkpoint "--policy.dir=${POLICY_CKPT}" "--policy.config=mme_vla_suite" \
     >"${RUN_DIR}/policy_server.log" 2>&1 &

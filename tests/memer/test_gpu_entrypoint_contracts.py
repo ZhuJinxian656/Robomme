@@ -64,10 +64,13 @@ def test_optional_render_backend_preserves_unset_default_and_pci_selector() -> N
 def test_profile_runner_enforces_allocation_isolation_and_gpu_roles() -> None:
     script = PROFILE.read_text()
 
-    assert '"${#GPU_NAMES[@]}" -eq 2' in script
+    assert 'readonly REQUIRED_GPUS="${REQUIRED_GPUS:-2}"' in script
+    assert 'readonly POLICY_GPU_INDEX="${POLICY_GPU_INDEX:-0}"' in script
+    assert 'readonly EVALUATOR_GPU_INDEX="${EVALUATOR_GPU_INDEX:-1}"' in script
+    assert '"${#GPU_NAMES[@]}" -eq "$REQUIRED_GPUS"' in script
     assert '[[ "$gpu" == *H800* ]]' in script
-    assert "CUDA_VISIBLE_DEVICES=0 XLA_PYTHON_CLIENT_MEM_FRACTION=0.90" in script
-    assert 'CUDA_VISIBLE_DEVICES=1 "$SIM_PYTHON" "$REPO/examples/robomme/eval.py"' in script
+    assert 'XLA_PYTHON_CLIENT_MEM_FRACTION="$POLICY_MEM_FRACTION"' in script
+    assert 'CUDA_VISIBLE_DEVICES="$EVALUATOR_GPU_INDEX" "$SIM_PYTHON"' in script
     assert "${RUN_DIR}/runs/${condition_name}/${task}/ep${episode}" in script
     assert script.index("wait_for_server") < script.index('for method in "${method_list[@]}"')
     for name in (

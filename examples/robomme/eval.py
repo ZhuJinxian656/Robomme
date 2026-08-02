@@ -196,6 +196,8 @@ class EpisodeEvaluator:
             policy_checkpoint_revision=self._checkpoint_revisions(),
             low_level_policy_reset_status="verified_reset",
         )
+        audit["source_commit"] = self.args.source_commit
+        audit["run_manifest_path"] = self.args.run_manifest_path
         audit["phase"] = "episode_initialization"
         audit["initial_observation_count"] = len(epstate.image_buffer)
         append_jsonl(self.args.initialization_audit_log, audit)
@@ -408,6 +410,9 @@ class EpisodeEvaluator:
             "phase": "episode_exit_reset",
             "task": task,
             "episode_id": episode_id,
+            "policy_condition": self._condition_name(),
+            "source_commit": self.args.source_commit,
+            "run_manifest_path": self.args.run_manifest_path,
             "exit_path": exit_path,
             "reset_status": "verified_reset" if not not_empty else "unobservable",
             "mutable_state_after_reset": snapshot,
