@@ -1,0 +1,100 @@
+{
+  "accepted_results": {
+    "history_probe_runs": [
+      {
+        "accepted": false,
+        "path": "/workspace/zhujinxian/outputs/robomme_history_probe/robomme-history-probe-v0-20260729T074431Z/run_manifest.json",
+        "source_commit": "ecf086c3be7c2223167d9bb2f6ef1f0a6e24353b",
+        "status": "failed"
+      },
+      {
+        "accepted": false,
+        "path": "/workspace/zhujinxian/outputs/robomme_history_probe/robomme-history-probe-v0-20260729T080047Z/run_manifest.json",
+        "source_commit": "ecf086c3be7c2223167d9bb2f6ef1f0a6e24353b",
+        "status": "failed"
+      },
+      {
+        "accepted": false,
+        "path": "/workspace/zhujinxian/outputs/robomme_history_probe/robomme-history-probe-v0-20260729T081718Z/run_manifest.json",
+        "source_commit": "ecf086c3be7c2223167d9bb2f6ef1f0a6e24353b",
+        "status": "failed"
+      },
+      {
+        "accepted": true,
+        "path": "/workspace/zhujinxian/outputs/robomme_history_probe/robomme-history-probe-v0-20260729T083909Z/run_manifest.json",
+        "source_commit": "ecf086c3be7c2223167d9bb2f6ef1f0a6e24353b",
+        "status": "complete"
+      }
+    ],
+    "memer_minimal_reproduction": {
+      "benchmark_reproduced": false,
+      "overall_status": "complete_minimal_closed_loop_reproduction",
+      "path": "/workspace/zhujinxian/outputs/robomme_memer_repro",
+      "source_commit": "bac936bcfbedbc0f1f179e3f2d976e1d68ee9250",
+      "training_performed": false
+    },
+    "memer_profile_causal": {
+      "acceptance_passed": true,
+      "benchmark_reproduced": false,
+      "path": "/workspace/zhujinxian/outputs/robomme_memer_profile_causal",
+      "source_commit": "21867885c168bc67ac27e3d2e8f4d3c3d5d6405f",
+      "training_performed": false
+    }
+  },
+  "benchmark_reproduced": false,
+  "branch": "codex/robomme-in-episode-causal-map-v2",
+  "cross_episode_memory_used": false,
+  "future_frame_memory_used": false,
+  "history_probe_preserved_side_branch": {
+    "commit": "ee793bec99345d98ae85d81fe0dc909368ace41d",
+    "is_ancestor": false,
+    "relationship": "accepted immutable evidence side branch"
+  },
+  "known_button_unmask_episode_0": {
+    "first_fixed_divergence_full_vs_matched_random": 2,
+    "first_fixed_divergence_full_vs_recent_only": 1,
+    "known_observations": [
+      "memory changes grounding early",
+      "semantic changes appear later",
+      "selected-keyframe specificity is not yet proven",
+      "Qwen latency grows with prompt image count",
+      "evidence is specific to ButtonUnmask episode 0"
+    ],
+    "matched_random": {
+      "actions": 260,
+      "status": "success"
+    },
+    "recent_only": {
+      "actions": 512,
+      "status": "timeout"
+    },
+    "released_full": {
+      "actions": 249,
+      "status": "success"
+    }
+  },
+  "protected_artifact_hashes": {
+    "/workspace/zhujinxian/outputs/robomme_history_probe/robomme-history-probe-v0-20260729T074431Z/run_manifest.json": "20a4429ed8d6686c04a8a82e119b5b7e0d3ffa713da4017b6c2fdab80ea4cfda",
+    "/workspace/zhujinxian/outputs/robomme_history_probe/robomme-history-probe-v0-20260729T080047Z/run_manifest.json": "8ed387a5c60169725bf0c3001206684a63df0709a7debb3e0fac8d9aef127447",
+    "/workspace/zhujinxian/outputs/robomme_history_probe/robomme-history-probe-v0-20260729T081718Z/run_manifest.json": "93e080208de8ca0c1e650418e6441d11396567d803ace6da9c2a7aec0f6760e1",
+    "/workspace/zhujinxian/outputs/robomme_history_probe/robomme-history-probe-v0-20260729T083909Z/run_manifest.json": "85624af6ec8d6ca690827ba6ce05bf9883ea9048b2aadc8018d390a597f7a72f",
+    "/workspace/zhujinxian/outputs/robomme_memer_profile_causal/completion_audit.json": "36605e86097bac714910c34a1290624764c6826e887975b09bee16bb25079622",
+    "/workspace/zhujinxian/outputs/robomme_memer_profile_causal/reports/causal_assessment.md": "11ec07dcc63ff618a0b8623a2c56efd737ec5fa835b48e03f4bfb358d78075ee",
+    "/workspace/zhujinxian/outputs/robomme_memer_profile_causal/reports/next_experiment_decision.md": "934d3dc5a7bb2e41cdce259e9e0997f704a49ad2aa5c9a0b10e3a5d512f11f59",
+    "/workspace/zhujinxian/outputs/robomme_memer_profile_causal/reports/performance_assessment.md": "7482b04d4092240753ad0a8b8e4cb0c5108efc480afd381586a2c5de69669d09",
+    "/workspace/zhujinxian/outputs/robomme_memer_profile_causal/source_manifest.json": "a6e96b3c30bed1fb350c8e8e407abd7e1bb0dfeeb21ec32fea4be7766fcd82bc",
+    "/workspace/zhujinxian/outputs/robomme_memer_repro/completion_audit.json": "bb8e02bacd1bf9a2e6cda74ab6c2ef14b3af2bc05c68c544b80cf0884d5456a2",
+    "/workspace/zhujinxian/outputs/robomme_memer_repro/run_manifest.json": "3a394030b4924fd13bebfe395579b3659cc5d75683d7d05f7ad68db5b08da8fd",
+    "/workspace/zhujinxian/outputs/robomme_memer_repro/source_manifest.json": "d3818140b0c55a1731beab9dfdda326248f2435ddec6c7fffc2f3960d67310a9"
+  },
+  "required_ancestor_checks": {
+    "memer_reproduction": true,
+    "profile_causal": true
+  },
+  "schema_version": 1,
+  "source_commit": "21867885c168bc67ac27e3d2e8f4d3c3d5d6405f",
+  "training_performed": false,
+  "worktree_clean": true,
+  "worktree_clean_at_startup": true,
+  "worktree_clean_when_manifest_generated": false
+}

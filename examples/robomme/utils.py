@@ -6,6 +6,7 @@ import re
 import collections
 from typing import Tuple, Optional
 
+from in_episode_protocol import MEMER_DIAGNOSTIC_READ_MODES
 
 
 TASK_WITH_VIDEO_DEMO = [
@@ -66,6 +67,14 @@ def check_args(args):
         raise ValueError(
             "memer_implementation must be robomme_exact or author_release"
         )
+    if args.memer_read_mode not in MEMER_DIAGNOSTIC_READ_MODES:
+        raise ValueError(
+            f"memer_read_mode must be one of {MEMER_DIAGNOSTIC_READ_MODES}"
+        )
+    if args.step_budget_semantics not in ("released", "strict"):
+        raise ValueError("step_budget_semantics must be released or strict")
+    if isinstance(args.max_steps, bool) or args.max_steps < 1:
+        raise ValueError("max_steps must be a positive integer")
     if args.use_memer:
         args.subgoal_type = "grounded_subgoal"
 

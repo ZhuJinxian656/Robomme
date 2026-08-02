@@ -1,10 +1,10 @@
-from typing import Optional, Tuple, Any
+from typing import Optional, Tuple
 from pathlib import Path
 
 import os
 import shutil
 from env_runner import EnvRunner
-from utils import EpisodeState, SUBGOAL_TYPES, TASK_WITH_VIDEO_DEMO
+from utils import EpisodeState, TASK_WITH_VIDEO_DEMO
 
 try:
     from subgoal_prediction.gemini.api import GeminiModel
@@ -58,6 +58,7 @@ class SubgoalPredictorBase:
         pass
 
     def start_episode(self, epstate: EpisodeState, env_runner: EnvRunner) -> None:
+        self.video_buffer.clear()
         self.env_name = env_runner.env_id
         self.episode_id = env_runner.episode_id
         self.task_goal = env_runner.task_goal
@@ -80,6 +81,32 @@ class SubgoalPredictorBase:
 
     def end_episode(self, epstate: EpisodeState, success_flag: str) -> None:
         pass
+
+    def mutable_state_snapshot(self) -> dict[str, int]:
+        api = getattr(self, "api", None)
+        if api is not None and hasattr(api, "mutable_state_snapshot"):
+            snapshot = dict(api.mutable_state_snapshot())
+        else:
+            snapshot = {
+                "memory_bank_size": 0,
+                "candidate_event_count": 0,
+                "recent_buffer_size": 0,
+                "subgoal_history_size": 0,
+            }
+        snapshot["predictor_video_buffer_size"] = len(self.video_buffer)
+        return snapshot
+
+    def reset_episode_state(self) -> dict[str, int]:
+        api = getattr(self, "api", None)
+        if api is not None and hasattr(api, "reset_episode_state"):
+            api.reset_episode_state()
+        self.video_buffer.clear()
+        self.episode_dir = None
+        self.env_name = None
+        self.episode_id = None
+        self.task_goal = None
+        self.env_runner = None
+        return self.mutable_state_snapshot()
 
 
 class NullSubgoalPredictor(SubgoalPredictorBase):
@@ -174,6 +201,9 @@ class QwenVLSubgoalPredictor(SubgoalPredictorBase):
             subgoal_type=self.args.subgoal_type,
             base_model_path=self.args.qwen_base_model_path,
             attn_impl=self.args.qwen_attn_impl,
+            high_level_log_path=self.args.per_high_level_call_log or None,
+            performance_trace=getattr(self.args, "_performance_trace", None),
+            gpu_device=self.args.gpu_device,
         )
         print(f"[robomme] QwenVL {self.args.subgoal_type} agent setup finished")
         
@@ -181,6 +211,7 @@ class QwenVLSubgoalPredictor(SubgoalPredictorBase):
         super().start_episode(epstate, env_runner)
         self.episode_dir = os.path.join(self.save_dir, self.env_name, f"ep{self.episode_id}")
         self.api.start_new_episode(self.episode_dir, epstate.image_buffer[:-1], self.task_goal)
+        self.api.set_episode_context(self.env_name, self.episode_id)
 
     def step(self, epstate: EpisodeState) -> None:
         self.video_buffer.append(epstate.image_buffer[-1])
@@ -222,7 +253,20 @@ class MemERSubgoalPredictor(SubgoalPredictorBase):
             implementation=self.args.memer_implementation,
             fail_on_parse_error=self.args.fail_on_memer_parse_error,
             high_level_log_path=self.args.per_high_level_call_log or None,
+            read_mode=self.args.memer_read_mode,
+            intervention_seed=self.args.memer_intervention_seed,
+            artifact_read_audit_path=getattr(self.args, "artifact_read_audit_log", "") or None,
+            diagnostic_only=getattr(self.args, "diagnostic_only", False),
+            latest_k_value=getattr(self.args, "memer_latest_k", 4),
+            matched_age_exclusion_window=getattr(
+                self.args, "memer_matched_age_exclusion_window", 8
+            ),
+            selected_event_drop_frame_id=getattr(
+                self.args, "memer_selected_event_drop_frame_id", ""
+            ),
             attn_impl=self.args.qwen_attn_impl,
+            performance_trace=getattr(self.args, "_performance_trace", None),
+            gpu_device=self.args.gpu_device,
         )
         print("[robomme] MemER agent setup finished")
     
@@ -230,9 +274,10 @@ class MemERSubgoalPredictor(SubgoalPredictorBase):
         super().start_episode(epstate, env_runner)
         self.episode_dir = os.path.join(self.save_dir, self.env_name, f"ep{self.episode_id}")
         self.api.start_new_episode(self.episode_dir, epstate.image_buffer[:-1], self.task_goal)
+        self.api.set_episode_context(self.env_name, self.episode_id)
 
     def step(self, epstate: EpisodeState) -> None:
-        self.api.add_execution_frame(epstate.image_buffer[-1])
+        self.api.add_execution_frame(epstate.image_buffer[-1], action_step=epstate.count)
 
     def get_subgoal(
         self,
@@ -240,7 +285,7 @@ class MemERSubgoalPredictor(SubgoalPredictorBase):
         current_subgoal: Optional[str],
         last_subgoal: Optional[str],
     ) -> Tuple[Optional[str], bool]:
-        response = self.api.call()
+        response = self.api.call(action_step=count)
         return response, False
 
     def end_episode(self, epstate: EpisodeState, success_flag: str) -> None:
@@ -279,6 +324,3 @@ def build_subgoal_predictor(
         return OracleSubgoalPredictor(args, save_dir)
     
     return NullSubgoalPredictor(args, save_dir)
-
-
-

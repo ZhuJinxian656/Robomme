@@ -5,6 +5,9 @@ from __future__ import annotations
 from typing import Protocol
 
 
+STEP_BUDGET_SEMANTICS = ("released", "strict")
+
+
 class EpisodeControlArgs(Protocol):
     episode_ids: str
     max_episodes_per_task: int | None
@@ -39,3 +42,23 @@ def resolve_episode_ids(
             raise ValueError("max_episodes_per_task must be positive when set")
         episode_ids = episode_ids[: args.max_episodes_per_task]
     return episode_ids
+
+
+def effective_action_limit(max_steps: int, semantics: str = "released") -> int:
+    """Return the maximum number of actions the evaluator may execute."""
+    if isinstance(max_steps, bool) or not isinstance(max_steps, int) or max_steps < 1:
+        raise ValueError("max_steps must be a positive integer")
+    if semantics not in STEP_BUDGET_SEMANTICS:
+        raise ValueError(f"step budget semantics must be one of {STEP_BUDGET_SEMANTICS}")
+    return max_steps + 1 if semantics == "released" else max_steps
+
+
+def low_level_call_label(call_index: int, server_already_warm: bool = False) -> str:
+    """Classify GroundSG calls relative to the persistent server restore."""
+    if isinstance(call_index, bool) or not isinstance(call_index, int) or call_index < 0:
+        raise ValueError("call_index must be a non-negative integer")
+    if not isinstance(server_already_warm, bool):
+        raise ValueError("server_already_warm must be boolean")
+    if call_index == 0 and not server_already_warm:
+        return "first_after_server_restore"
+    return "warm"

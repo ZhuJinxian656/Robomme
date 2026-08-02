@@ -1,0 +1,251 @@
+{
+  "benchmark_reproduced": false,
+  "branch": "codex/robomme-in-episode-causal-map-v2",
+  "claim_scope": {
+    "across_episode_repetition": "not_run",
+    "across_task_repetition": "not_run",
+    "closed_loop_trajectory_effect": "observed_not_repeated_causal_estimate",
+    "consequence_assimilation": "insufficient_evidence",
+    "executed_clamp_consequence": "unavailable",
+    "fixed_input_action_policy_effect": "supported_relative_to_recomputed_full_reference",
+    "fixed_trajectory_high_level_effect": "supported",
+    "one_call_output_sensitivity": "supported",
+    "within_episode_repetition": "observed"
+  },
+  "closed_loop": {
+    "matched_random": {
+      "actual_action_count": 260,
+      "status": "success",
+      "wall_clock_duration_sec": 357.788393233
+    },
+    "recent_only": {
+      "actual_action_count": 512,
+      "status": "timeout",
+      "wall_clock_duration_sec": 484.058244578
+    },
+    "released_full": {
+      "actual_action_count": 249,
+      "status": "success",
+      "wall_clock_duration_sec": 345.297255092
+    }
+  },
+  "compute": {
+    "clamp_correction_wall_sec": 35.417541,
+    "closed_loop_episode_inclusive_total_sec": 1199.025461085,
+    "closed_loop_qwen_call_count": 65,
+    "closed_loop_qwen_inference_total_sec": 969.13899498,
+    "closed_loop_qwen_mean_sec": 14.909830692,
+    "closed_loop_trace_envelope_sec": 1376.962135098,
+    "low_level_inference_total_sec": 7.066410738,
+    "replay_prediction_count": 192,
+    "replay_wall_clock_sec": 2936.612827273,
+    "resource_observation": {
+      "gpu_0_peak_memory_mib": 8852.0,
+      "gpu_0_qwen_phase_mean_utilization_percent": 0.0,
+      "gpu_1_peak_memory_mib": 10088.0,
+      "single_gpu_clamp_correction_passed": true
+    }
+  },
+  "cross_episode_memory_used": false,
+  "decision": {
+    "code": "F",
+    "recommendation": "Collect more diagnostic evidence before training",
+    "reason": "The required recurrence, Oracle executor, executed consequence, cross-task, and cross-episode thresholds for A-E are not met."
+  },
+  "deferred_by_user": {
+    "gate_b": true,
+    "gate_c": true,
+    "next_scope": "new_goal"
+  },
+  "episode": 0,
+  "event_map": {
+    "decision_event_link_count": 82,
+    "event_count": 11,
+    "first_grounding_divergence_call": 1,
+    "first_released_pick_stage_call": 8,
+    "physical_event_labels_resolved": false,
+    "selected_event_drop": {
+      "applicable_call_count": 7,
+      "dropped_frame_timestep": 120,
+      "grounding_or_output_changed_calls": [9, 10, 15],
+      "semantic_stage_agreement_count": 7
+    }
+  },
+  "future_frame_memory_used": false,
+  "gate_a_passed": true,
+  "gate_b_passed": false,
+  "gate_c_passed": false,
+  "invariants": {
+    "artifact_read_count": 2557,
+    "closed_loop_action_count": 1021,
+    "closed_loop_experience_record_count": 65,
+    "closed_loop_exit_resets_complete": true,
+    "closed_loop_initialization_audits_complete": true,
+    "experience_record_coverage_complete": true,
+    "isolation_checks_passed": 10,
+    "rejected_leakage_attempts_in_accepted_runtime": 0,
+    "tests_passed": 130
+  },
+  "machine_report_status": "gate_a_complete_gate_b_c_deferred",
+  "recommendations": [
+    "Default future profiling to one H800 unless measured memory pressure requires more.",
+    "Evaluate latest_k_4 as the first simple closed-loop baseline.",
+    "Add deterministic simulator object/task-state annotations before Consequence Assimilation claims.",
+    "Add simulator snapshot/restore or deterministic prefix replay before executing clamps.",
+    "Use Oracle GroundSG to control executor feasibility.",
+    "Use matched_age_random as the strongest current interpretable same-episode wrong-memory control.",
+    "Run targeted replay around divergence windows instead of exhaustive replay on every task.",
+    "Record unavailable FrameSamp checkpoints without fabricating semantic or grounding labels."
+  ],
+  "replay_controls": {
+    "initial_plus_recent": {
+      "applicable_calls": 15,
+      "canonical_stage_agreement_rate": 0.4667,
+      "exact_parsed_output_rate": 0.2,
+      "mean_inference_latency_sec": 13.6088,
+      "mean_visible_memory_count": 1.0
+    },
+    "latest_k_1": {
+      "applicable_calls": 16,
+      "canonical_stage_agreement_rate": 0.5,
+      "exact_parsed_output_rate": 0.25,
+      "mean_inference_latency_sec": 12.9059,
+      "mean_visible_memory_count": 0.9375
+    },
+    "latest_k_2": {
+      "applicable_calls": 16,
+      "canonical_stage_agreement_rate": 0.5625,
+      "exact_parsed_output_rate": 0.3125,
+      "mean_inference_latency_sec": 13.9505,
+      "mean_visible_memory_count": 1.6875
+    },
+    "latest_k_4": {
+      "applicable_calls": 16,
+      "canonical_stage_agreement_rate": 1.0,
+      "exact_parsed_output_rate": 0.5625,
+      "mean_grounding_distance": 26.0804,
+      "mean_inference_latency_sec": 15.7466,
+      "mean_visible_memory_count": 2.9375
+    },
+    "latest_k_8": {
+      "applicable_calls": 16,
+      "canonical_stage_agreement_rate": 1.0,
+      "exact_parsed_output_rate": 0.9375,
+      "mean_inference_latency_sec": 17.4346,
+      "mean_visible_memory_count": 4.125
+    },
+    "matched_age_random": {
+      "applicable_calls": 16,
+      "canonical_stage_agreement_rate": 0.875,
+      "exact_parsed_output_rate": 0.625,
+      "mean_inference_latency_sec": 17.5049,
+      "mean_visible_memory_count": 4.1875
+    },
+    "matched_duplicate_recent": {
+      "applicable_calls": 16,
+      "canonical_stage_agreement_rate": 0.875,
+      "exact_parsed_output_rate": 0.1875,
+      "mean_inference_latency_sec": 17.5643,
+      "mean_visible_memory_count": 4.1875
+    },
+    "matched_random": {
+      "applicable_calls": 16,
+      "canonical_stage_agreement_rate": 0.875,
+      "exact_parsed_output_rate": 0.4375,
+      "mean_inference_latency_sec": 17.4544,
+      "mean_visible_memory_count": 4.1875
+    },
+    "recent_only": {
+      "applicable_calls": 16,
+      "canonical_stage_agreement_rate": 0.5,
+      "exact_parsed_output_rate": 0.25,
+      "mean_inference_latency_sec": 11.5736,
+      "mean_visible_memory_count": 0.0
+    },
+    "released_full": {
+      "applicable_calls": 16,
+      "canonical_stage_agreement_rate": 1.0,
+      "exact_parsed_output_rate": 1.0,
+      "mean_inference_latency_sec": 17.6288,
+      "mean_visible_memory_count": 4.1875
+    },
+    "selected_event_drop": {
+      "applicable_calls": 7,
+      "canonical_stage_agreement_rate": 1.0,
+      "exact_parsed_output_rate": 0.5714,
+      "mean_inference_latency_sec": 20.3777,
+      "mean_visible_memory_count": 5.8571
+    },
+    "temporal_order_shuffle": {
+      "applicable_calls": 12,
+      "canonical_stage_agreement_rate": 0.75,
+      "exact_parsed_output_rate": 0.0833,
+      "mean_inference_latency_sec": 19.6437,
+      "mean_visible_memory_count": 5.3333
+    }
+  },
+  "schema_version": 1,
+  "seed": 7,
+  "semantic_grounding_action_factorization": {
+    "all_fixed_inputs_equal_within_call": true,
+    "clamp_scope": "action_policy_factorization_only",
+    "divergent_pairs": {
+      "initial_plus_recent": {
+        "action_divergences": 4,
+        "full_output_restores": 4,
+        "grounding_only_restores": 1,
+        "semantic_only_restores": 0
+      },
+      "latest_k_4": {
+        "action_divergences": 2,
+        "full_output_restores": 2,
+        "grounding_only_restores": 2,
+        "semantic_only_restores": 0
+      },
+      "matched_age_random": {
+        "action_divergences": 3,
+        "full_output_restores": 3,
+        "grounding_only_restores": 3,
+        "semantic_only_restores": 0
+      },
+      "recent_only": {
+        "action_divergences": 5,
+        "full_output_restores": 5,
+        "grounding_only_restores": 2,
+        "semantic_only_restores": 0
+      },
+      "selected_event_drop": {
+        "action_divergences": 2,
+        "full_output_restores": 2,
+        "grounding_only_restores": 2,
+        "semantic_only_restores": 0
+      }
+    },
+    "recomputed_full_matches_original_closed_loop_hash_count": 0,
+    "reference_call_count": 6,
+    "result_count": 114,
+    "simulator_state_equivalence_verified": false,
+    "total_action_divergences": 16,
+    "total_full_output_restores": 16,
+    "total_grounding_only_restores": 8,
+    "total_semantic_only_restores": 0,
+    "usable_result_count": 110
+  },
+  "source_commit": "7810e16ea60f74638d1b3dcce244b27e26d842a1",
+  "source_paths": {
+    "clamp_results": "/workspace/zhujinxian/outputs/robomme_in_episode_causal_map_v2/button_unmask_calibration/clamp_results.jsonl",
+    "completion_audit": "/workspace/zhujinxian/outputs/robomme_in_episode_causal_map_v2/completion_audit.json",
+    "contact_sheets": "/workspace/zhujinxian/outputs/robomme_in_episode_causal_map_v2/button_unmask_calibration/contact_sheets",
+    "event_map": "research/history_probe/IN_EPISODE_EVENT_MAP.md",
+    "event_records": "/workspace/zhujinxian/outputs/robomme_in_episode_causal_map_v2/button_unmask_calibration/event_records.jsonl",
+    "experience_records": "/workspace/zhujinxian/outputs/robomme_in_episode_causal_map_v2/experience_records/ButtonUnmask/0",
+    "isolation_audit": "/workspace/zhujinxian/outputs/robomme_in_episode_causal_map_v2/episode_isolation/isolation_test_report.json",
+    "latest_k_curve": "/workspace/zhujinxian/outputs/robomme_in_episode_causal_map_v2/button_unmask_calibration/latest_k_curve.json",
+    "replay_predictions": "/workspace/zhujinxian/outputs/robomme_in_episode_causal_map_v2/button_unmask_calibration/replay_predictions.jsonl",
+    "run_manifest": "/workspace/zhujinxian/outputs/robomme_in_episode_causal_map_v2/button_unmask_calibration/run_manifest.json",
+    "superseded_clamp_archive": "/workspace/zhujinxian/outputs/robomme_in_episode_causal_map_v2/superseded_attempts/gate_a_clamp_superseded_7810e16e_20260802T123742Z"
+  },
+  "step_budget_semantics": "strict",
+  "task": "ButtonUnmask",
+  "training_performed": false
+}

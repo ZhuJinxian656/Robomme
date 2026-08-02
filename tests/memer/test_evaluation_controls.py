@@ -17,6 +17,8 @@ assert SPEC.loader is not None
 MODULE = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(MODULE)
 resolve_episode_ids = MODULE.resolve_episode_ids
+effective_action_limit = MODULE.effective_action_limit
+low_level_call_label = MODULE.low_level_call_label
 
 
 @dataclass
@@ -56,3 +58,29 @@ def test_invalid_controls_fail_explicitly(args: Args, match: str) -> None:
 def test_negative_episode_count_fails_explicitly() -> None:
     with pytest.raises(ValueError, match="non-negative"):
         resolve_episode_ids(-1, Args())
+
+
+def test_released_step_budget_256_has_effective_limit_257() -> None:
+    assert effective_action_limit(256, "released") == 257
+
+
+def test_strict_step_budget_256_has_effective_limit_256() -> None:
+    assert effective_action_limit(256, "strict") == 256
+
+
+@pytest.mark.parametrize(("max_steps", "semantics"), [(0, "released"), (256, "other")])
+def test_invalid_step_budget_controls_fail(max_steps: int, semantics: str) -> None:
+    with pytest.raises(ValueError):
+        effective_action_limit(max_steps, semantics)
+
+
+def test_low_level_first_call_label_tracks_persistent_server_state() -> None:
+    assert low_level_call_label(0, server_already_warm=False) == "first_after_server_restore"
+    assert low_level_call_label(1, server_already_warm=False) == "warm"
+    assert low_level_call_label(0, server_already_warm=True) == "warm"
+
+
+@pytest.mark.parametrize("value", [-1, True, 1.5])
+def test_low_level_call_label_rejects_invalid_index(value: object) -> None:
+    with pytest.raises(ValueError):
+        low_level_call_label(value)  # type: ignore[arg-type]
