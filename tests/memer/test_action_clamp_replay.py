@@ -23,12 +23,28 @@ def _row(condition: str, subgoal: str, *, status: str = "success") -> dict:
 
 
 def test_clamps_separate_semantics_and_grounding() -> None:
-    full = "pick up the container at <62, 120>"
+    full = "pick up the container at <62, 120> that hides the red cube"
     alternative = "press the button at <41, 99>"
-    assert compose_semantic_and_grounding(full, alternative) == "pick up the container at <41, 99>"
-    assert compose_semantic_and_grounding(alternative, full) == "press the button at <62, 120>"
-    assert canonical_stage(full) == "pick up the container at <point>"
+    semantic_clamp = compose_semantic_and_grounding(full, alternative)
+    grounding_clamp = compose_semantic_and_grounding(alternative, full)
+    assert semantic_clamp == (
+        "pick up the container at <41, 99> that hides the red cube"
+    )
+    assert canonical_stage(semantic_clamp) == canonical_stage(full)
+    assert grounding_clamp == "press the button at <62, 120>"
+    assert canonical_stage(grounding_clamp) == canonical_stage(alternative)
+    assert canonical_stage(full) == (
+        "pick up the container at <point> that hides the red cube"
+    )
     assert point_distance(full, alternative) > 0
+
+
+def test_clamps_preserve_multiple_grounding_slots_in_place() -> None:
+    semantic = "move from <10, 20> to <30, 40> now"
+    grounding = "move from <50, 60> to <70, 80> now"
+    assert compose_semantic_and_grounding(semantic, grounding) == (
+        "move from <50, 60> to <70, 80> now"
+    )
 
 
 def test_clamp_is_not_fabricated_when_grounding_missing() -> None:

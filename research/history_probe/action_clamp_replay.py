@@ -69,15 +69,22 @@ def semantic_text(subgoal: str | None) -> str | None:
 def compose_semantic_and_grounding(
     semantic_source: str | None, grounding_source: str | None
 ) -> str | None:
-    """Combine one output's semantic text with the other's ordered points."""
+    """Combine one output's semantic skeleton with the other's ordered points.
+
+    Grounding placeholders must remain at their original positions in the
+    semantic source. Appending points changes token order for outputs with
+    trailing text, so it is not a semantics-only clamp.
+    """
     if semantic_source is None:
         return None
-    semantic = semantic_text(semantic_source)
-    grounding = points(grounding_source)
-    if semantic is None or not grounding:
+    semantic_points = points(semantic_source)
+    grounding_points = points(grounding_source)
+    if not semantic_points or len(semantic_points) != len(grounding_points):
         return None
-    suffix = " ".join(f"<{x}, {y}>" for x, y in grounding)
-    return f"{semantic} {suffix}".strip()
+    replacements = iter(grounding_points)
+    return POINT_PATTERN.sub(
+        lambda _match: "<{}, {}>".format(*next(replacements)), semantic_source
+    )
 
 
 def point_distance(left: str | None, right: str | None) -> float | None:
